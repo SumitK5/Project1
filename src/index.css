@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #111214;
+    color: #f4f2ee;
+    touch-action: none;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom architectural range slider */
+input[type="range"].arch-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 255, 255, 0.14);
+  height: 4px;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type="range"].arch-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d4a65a;
+  border: 2px solid #151619;
+  cursor: pointer;
+}
+
+input[type="range"].arch-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d4a65a;
+  border: 2px solid #151619;
+  cursor: pointer;
+}
+
+/* Subtle dark scrollbar for blueprint/room drawers */
+.arch-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.arch-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.arch-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+}
