@@ -115,7 +115,7 @@ export const BlueprintNavigator: React.FC<BlueprintNavigatorProps> = ({
           <div className="lg:col-span-7 bg-[#0E0F11] p-4 flex items-center justify-center overflow-auto">
             <div className="relative inline-block max-h-[66vh] rounded-lg overflow-hidden border border-white/15 bg-white">
               <img
-                src={floorSpec.blueprintImage}
+                src={`${import.meta.env.BASE_URL}${floorSpec.blueprintImage.replace(/^\/+/, '')}`}
                 alt={`${floorSpec.name} CAD Architectural Blueprint`}
                 referrerPolicy="no-referrer"
                 className="block max-h-[64vh] w-auto object-contain select-none"
