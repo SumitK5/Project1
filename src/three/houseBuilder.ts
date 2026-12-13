@@ -23,14 +23,28 @@ export interface DoorController {
   currentOpen: number;
 }
 
+export interface RoomLightingController {
+  roomId: string;
+  floor: FloorId;
+  areaSqFt: number;
+  isWindowShowcase: boolean;
+  ledStripMat: THREE.MeshStandardMaterial;
+  recessedBulbMat: THREE.MeshStandardMaterial;
+  pointLight: THREE.PointLight;
+}
+
 export interface BuiltHouse {
   root: THREE.Group;
   floorGroups: Record<FloorId, THREE.Group>;
   ceilingGroups: Record<FloorId, THREE.Group>;
+  lightGroups: Record<FloorId, THREE.Group>;
   exteriorGroup: THREE.Group;
+  upperFacadeGroup: THREE.Group;
+  exteriorNightLights: THREE.PointLight[];
+  exteriorNightLedMat: THREE.MeshStandardMaterial;
+  roomLights: Record<string, RoomLightingController>;
   doorControllers: DoorController[];
   doorClickables: THREE.Mesh[];
-  interiorLights: THREE.PointLight[];
   rectLights: THREE.RectAreaLight[];
 }
 
@@ -280,7 +294,7 @@ function buildAnimatedDoor(
   };
 }
 
-/** Builds realistic 3D staircase flights with warm teak treads, crisp risers, and glass/metal railings */
+/** Builds realistic 3D staircase flights with warm teak treads, crisp risers, and under-tread architectural LED glow */
 function buildStairFlight(
   flight: StairFlightSpec,
   floorElevFt: number,
@@ -294,7 +308,7 @@ function buildStairFlight(
 
   for (let i = 0; i < flight.steps; i++) {
     const yTopFt = flight.yStart - floorElevFt + (i + 1) * stepRise;
-    const stepH = Math.max(0.35, stepRise + 0.25);
+    const stepH = Math.max(0.42, stepRise + 0.3);
 
     let sx = (flight.x1 + flight.x2) / 2;
     let sz = (flight.z1 + flight.z2) / 2;
@@ -324,39 +338,115 @@ function buildStairFlight(
     const tread = makeBoxMesh((sw + 0.08) * F, 0.1 * F, (sd + 0.08) * F, mats.woodTeak, true, true);
     tread.position.set(bpToWorldX(sx), yTopFt * F + 0.04 * F, bpToWorldZ(sz));
     g.add(tread);
+
+    // Subtle warm under-nosing LED step strip on every alternate tread for luxury night ascent
+    if (i % 2 === 0) {
+      const ledW = flight.direction === 'x+' || flight.direction === 'x-' ? 0.05 * F : (sw - 0.3) * F;
+      const ledD = flight.direction === 'x+' || flight.direction === 'x-' ? (sd - 0.3) * F : 0.05 * F;
+      const led = makeBoxMesh(ledW, 0.045 * F, ledD, mats.ledWarm, false, false);
+      let lx = sx;
+      let lz = sz;
+      if (flight.direction === 'x+') lx -= sw * 0.51;
+      else if (flight.direction === 'x-') lx += sw * 0.51;
+      else if (flight.direction === 'z+') lz -= sd * 0.51;
+      else lz += sd * 0.51;
+      led.position.set(bpToWorldX(lx), yTopFt * F - 0.02 * F, bpToWorldZ(lz));
+      g.add(led);
+    }
   }
 
   return g;
 }
 
-/** Builds a floor's room-specific floor tiles, false ceiling trays, and glowing warm LED strips */
+/** Builds flat mid-landings and sleek architectural handrails for each floor's staircase */
+function buildStairLandingsAndRails(
+  floor: FloorSpec,
+  mats: ArchitecturalMaterialSet,
+): THREE.Group {
+  const g = new THREE.Group();
+  const addLanding = (x1: number, z1: number, x2: number, z2: number, yWorldFt: number) => {
+    const yLocal = (yWorldFt - floor.elevationFt) * F;
+    const w = (x2 - x1) * F;
+    const d = (z2 - z1) * F;
+    const cx = bpToWorldX((x1 + x2) / 2);
+    const cz = bpToWorldZ((z1 + z2) / 2);
+    const slab = makeBoxMesh(w, 0.42 * F, d, mats.wallInterior, true, true);
+    slab.position.set(cx, yLocal - 0.21 * F, cz);
+    g.add(slab);
+    const top = makeBoxMesh(w, 0.09 * F, d, mats.woodTeak, true, true);
+    top.position.set(cx, yLocal + 0.04 * F, cz);
+    g.add(top);
+  };
+
+  if (floor.id === 'ground') {
+    // West U-turn mid-landing connecting lower exterior flight (y=6.1) to upper flight
+    addLanding(2.6, 30.1, 5.65, 37.3, 6.1);
+    // Sleek dark-metal center dividing rail between lower & upper exterior flights
+    const midRail = makeBoxMesh(9.8 * F, 0.16 * F, 0.16 * F, mats.exteriorTrim, false, false);
+    midRail.position.set(bpToWorldX(10.6), (6.1 - floor.elevationFt + 3.0) * F, bpToWorldZ(33.8));
+    g.add(midRail);
+    [6.2, 10.6, 15.0].forEach((px) => {
+      const post = makeBoxMesh(0.12 * F, 3.0 * F, 0.12 * F, mats.metalBrass, false, false);
+      post.position.set(bpToWorldX(px), (6.1 - floor.elevationFt + 1.5) * F, bpToWorldZ(33.8));
+      g.add(post);
+    });
+  } else if (floor.id === 'first' || floor.id === 'second') {
+    const baseY = floor.elevationFt;
+    // Two square corner landings of the internal U-staircase
+    addLanding(16.4, 5.9, 19.95, 9.25, baseY + 3.5);
+    addLanding(25.65, 5.9, 29.2, 9.25, baseY + 7.0);
+
+    // Architectural brass/glass inner stairwell guardrail posts around the open atrium well
+    const wellPosts: Array<[number, number, number]> = [
+      [19.9, 14.0, 0.3],
+      [19.9, 9.3, 3.5],
+      [25.7, 9.3, 7.0],
+      [25.7, 14.0, 10.3],
+    ];
+    wellPosts.forEach(([px, pz, py]) => {
+      const post = makeBoxMesh(0.12 * F, 3.1 * F, 0.12 * F, mats.metalBrass, false, false);
+      post.position.set(bpToWorldX(px), (py + 1.55) * F, bpToWorldZ(pz));
+      g.add(post);
+    });
+    // Center inner bridge rail overlooking open stairwell
+    const wellGlass = makeBoxMesh(5.8 * F, 2.8 * F, 0.06 * F, mats.glassRailing, false, false);
+    wellGlass.position.set(bpToWorldX(22.8), 6.6 * F, bpToWorldZ(9.25));
+    g.add(wellGlass);
+  }
+  return g;
+}
+
+const WINDOW_SHOWCASE_ROOMS = new Set([
+  'gf-hall',
+  'gf-parking',
+  'ff-hall',
+  'ff-kit-din',
+  'sf-mbed2',
+  'sf-sitout',
+  'tf-terrace-west',
+]);
+
+/** Builds a floor's room-specific floor tiles, false ceiling trays, recessed downlights, and per-room LED strip controllers */
 function buildFloorSlabsAndCeilings(
   floor: FloorSpec,
   mats: ArchitecturalMaterialSet,
   isSoftwareGl: boolean,
-  interiorLights: THREE.PointLight[],
+  roomLights: Record<string, RoomLightingController>,
   rectLights: THREE.RectAreaLight[],
-): { slabGroup: THREE.Group; ceilingGroup: THREE.Group } {
+): { slabGroup: THREE.Group; ceilingGroup: THREE.Group; lightGroup: THREE.Group } {
   const slabGroup = new THREE.Group();
   const ceilingGroup = new THREE.Group();
+  const lightGroup = new THREE.Group();
 
-  // Base structural RCC slab covering built footprint
-  const slabW = 28.0 * F;
-  const slabD = 38.0 * F;
+  // Base structural RCC slabs WITH EXACT STAIRWELL CUTOUTS so you can walk continuously up every staircase!
   const slabThick = 0.5 * F;
-  const baseSlab = makeBoxMesh(
-    slabW,
-    slabThick,
-    slabD,
-    mats.wallExterior,
-    true,
-    true,
-  );
-  baseSlab.position.set(bpToWorldX(16.0), -slabThick / 2, bpToWorldZ(19.0));
-  // On Ground floor, skip slab under lower parking so parking sits cleanly at road plinth level
+  const addCutoutSlab = (x1: number, z1: number, x2: number, z2: number) => {
+    const s = makeBoxMesh((x2 - x1) * F, slabThick, (z2 - z1) * F, mats.wallExterior, true, true);
+    s.position.set(bpToWorldX((x1 + x2) / 2), -slabThick / 2, bpToWorldZ((z1 + z2) / 2));
+    slabGroup.add(s);
+  };
+
   if (floor.id === 'ground') {
-    baseSlab.scale.set(1, 1, 1);
-    baseSlab.visible = false;
     // Build interior plinth slab (left wing + Hall + Otta)
     const leftPlinth = makeBoxMesh(14.0 * F, 1.5 * F, 30.0 * F, mats.wallExterior, true, true);
     leftPlinth.position.set(bpToWorldX(9.0), -0.75 * F, bpToWorldZ(15.0));
@@ -383,11 +473,31 @@ function buildFloorSlabsAndCeilings(
     const parkDeck = makeBoxMesh(14.2 * F, 0.3 * F, 18.2 * F, mats.floorParking, false, true);
     parkDeck.position.set(bpToWorldX(23.0), -1.45 * F, bpToWorldZ(29.0));
     slabGroup.add(parkDeck);
+
+    // Exterior stair base concrete apron under Flight 1 (x=2.4..16.0, z=29.8..37.6)
+    const stairBase = makeBoxMesh(13.8 * F, 0.3 * F, 8.0 * F, mats.floorParking, false, true);
+    stairBase.position.set(bpToWorldX(9.2), -1.45 * F, bpToWorldZ(33.8));
+    slabGroup.add(stairBase);
+  } else if (floor.id === 'first') {
+    // First Floor slab with clean cutout over Ground -> First exterior dog-leg staircase (x=2.0..15.8, z=29.8..38.0)
+    addCutoutSlab(2.0, 0.0, 30.0, 29.8);
+    addCutoutSlab(15.8, 29.8, 30.0, 38.0);
+  } else if (floor.id === 'second') {
+    // Second Floor slab with exact open atrium cutout over internal U-staircase (x=16.2..29.4, z=5.8..14.4)
+    addCutoutSlab(2.0, 0.0, 16.2, 38.0);
+    addCutoutSlab(16.2, 0.0, 30.0, 5.8);
+    addCutoutSlab(16.2, 14.4, 30.0, 38.0);
+    addCutoutSlab(29.4, 5.8, 30.0, 14.4);
   } else {
-    slabGroup.add(baseSlab);
+    // Terrace Floor slab with cutout over upper U-stairwell flights (x=19.4..29.4, z=5.8..14.4)
+    // Keeping a solid walkway strip over the lower flight (x=16.2..19.4, 7ft+ headroom) to reach Terrace Store!
+    addCutoutSlab(2.0, 0.0, 16.2, 38.0);
+    addCutoutSlab(16.2, 0.0, 30.0, 5.8);
+    addCutoutSlab(16.2, 5.8, 19.4, 14.4);
+    addCutoutSlab(16.2, 14.4, 30.0, 38.0);
+    addCutoutSlab(29.4, 5.8, 30.0, 14.4);
   }
 
-  // Per-room finished floor tiles + recessed false ceiling with warm integrated LED cove strips
   const floorMatLookup = {
     marble: mats.floorMarble,
     wood: mats.floorWood,
@@ -396,6 +506,10 @@ function buildFloorSlabsAndCeilings(
     parkingTile: mats.floorParking,
     terraceTile: mats.floorTerrace,
   };
+
+  // Shared geometries for sleek architectural recessed downlights
+  const trimGeo = new THREE.CylinderGeometry(0.24 * F, 0.24 * F, 0.05 * F, 14);
+  const bulbGeo = new THREE.CylinderGeometry(0.18 * F, 0.18 * F, 0.06 * F, 14);
 
   for (const room of floor.rooms) {
     const rw = (room.bounds.x2 - room.bounds.x1) * F;
@@ -409,93 +523,161 @@ function buildFloorSlabsAndCeilings(
       slabGroup.add(tile);
     }
 
-    // Accent wall warm plaster panel inside primary rooms
+    // Dedicated per-room emissive materials so each room's LED strip & recessed downlights dim independently!
+    const ledStripMat = new THREE.MeshStandardMaterial({
+      color: '#FFF4DC',
+      emissive: new THREE.Color('#FFBE6B'),
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    const recessedBulbMat = new THREE.MeshStandardMaterial({
+      color: '#FFF9EE',
+      emissive: new THREE.Color('#FFE8C4'),
+      emissiveIntensity: 2.4,
+      roughness: 0.15,
+    });
+
+    // Accent wall warm plaster panel + sleek architectural cove wall-wash LED strip (visible even in cutaway!)
     if (room.accentWall) {
       let aw = rw - 0.3;
       let ad = 0.04;
       let ax = cx;
       let az = cz;
+      let ledW = rw - 1.2 * F;
+      let ledD = 0.08 * F;
       if (room.accentWall === 'west') {
         az = bpToWorldZ(room.bounds.z1) + 0.24;
       } else if (room.accentWall === 'south') {
         aw = 0.04;
         ad = rd - 0.3;
         ax = bpToWorldX(room.bounds.x1) + 0.24;
+        ledW = 0.08 * F;
+        ledD = rd - 1.2 * F;
       } else if (room.accentWall === 'east') {
         az = bpToWorldZ(room.bounds.z2) - 0.24;
       }
       const accent = makeBoxMesh(aw, 9.6 * F, ad, mats.wallAccent, false, true);
       accent.position.set(ax, 4.8 * F, az);
       slabGroup.add(accent);
+
+      // Sleek horizontal wall-wash LED bar near top of accent wall
+      const wallLed = makeBoxMesh(Math.max(0.1, ledW), 0.07 * F, Math.max(0.1, ledD), ledStripMat, false, false);
+      wallLed.position.set(ax, 8.9 * F, az);
+      slabGroup.add(wallLed);
     }
 
-    // False ceiling tray + glowing warm integrated LED cove strips
+    // False ceiling tray + glowing per-room LED cove strips + recessed ceiling downlights
     if (room.hasFalseCeiling) {
       const ceilY = 9.92 * F;
       const mainCeil = makeBoxMesh(rw, 0.16 * F, rd, mats.ceiling, false, true);
       mainCeil.position.set(cx, ceilY, cz);
       ceilingGroup.add(mainCeil);
 
-      // Recessed floating gypsum tray with warm LED cove perimeter
-      if (rw > 2.2 && rd > 2.2) {
+      const isLarge = rw > 2.2 && rd > 2.2;
+      const trayY = 9.48 * F;
+
+      if (isLarge) {
         const trayW = rw - 1.5 * F;
         const trayD = rd - 1.5 * F;
-        const trayY = 9.48 * F;
         const tray = makeBoxMesh(trayW, 0.22 * F, trayD, mats.ceiling, false, false);
         tray.position.set(cx, trayY, cz);
-        ceilingGroup.add(tray);
-
-        // 4 glowing warm architectural LED strip rails tucked along the tray perimeter
-        const stripH = 0.06 * F;
-        const stripT = 0.07 * F;
-        const s1 = makeBoxMesh(trayW + 0.05, stripH, stripT, mats.ledWarm, false, false);
-        s1.position.set(cx, trayY + 0.08 * F, cz - trayD / 2 - 0.02);
-        ceilingGroup.add(s1);
-        const s2 = makeBoxMesh(trayW + 0.05, stripH, stripT, mats.ledWarm, false, false);
-        s2.position.set(cx, trayY + 0.08 * F, cz + trayD / 2 + 0.02);
-        ceilingGroup.add(s2);
-        const s3 = makeBoxMesh(stripT, stripH, trayD + 0.05, mats.ledWarm, false, false);
-        s3.position.set(cx - trayW / 2 - 0.02, trayY + 0.08 * F, cz);
-        ceilingGroup.add(s3);
-        const s4 = makeBoxMesh(stripT, stripH, trayD + 0.05, mats.ledWarm, false, false);
-        s4.position.set(cx + trayW / 2 + 0.02, trayY + 0.08 * F, cz);
-        ceilingGroup.add(s4);
-
-        // Warm teak soffit accents on galleries & sit-out
         if (room.id.includes('gallery') || room.id.includes('sitout') || room.id === 'gf-otta') {
           tray.material = mats.woodFluted;
         }
+        ceilingGroup.add(tray);
+
+        // 4 glowing per-room perimeter cove LED strip rails tucked along the tray perimeter
+        const stripH = 0.07 * F;
+        const stripT = 0.08 * F;
+        const s1 = makeBoxMesh(trayW + 0.05, stripH, stripT, ledStripMat, false, false);
+        s1.position.set(cx, trayY + 0.08 * F, cz - trayD / 2 - 0.02);
+        ceilingGroup.add(s1);
+        const s2 = makeBoxMesh(trayW + 0.05, stripH, stripT, ledStripMat, false, false);
+        s2.position.set(cx, trayY + 0.08 * F, cz + trayD / 2 + 0.02);
+        ceilingGroup.add(s2);
+        const s3 = makeBoxMesh(stripT, stripH, trayD + 0.05, ledStripMat, false, false);
+        s3.position.set(cx - trayW / 2 - 0.02, trayY + 0.08 * F, cz);
+        ceilingGroup.add(s3);
+        const s4 = makeBoxMesh(stripT, stripH, trayD + 0.05, ledStripMat, false, false);
+        s4.position.set(cx + trayW / 2 + 0.02, trayY + 0.08 * F, cz);
+        ceilingGroup.add(s4);
+      } else {
+        // Compact room (baths / dressing): linear cove LED rail along longest dimension
+        const strip = makeBoxMesh(
+          Math.max(0.12, rw - 1.2 * F),
+          0.07 * F,
+          Math.max(0.12, rd - 1.2 * F) * 0.14,
+          ledStripMat,
+          false,
+          false,
+        );
+        strip.position.set(cx, 9.75 * F, cz);
+        ceilingGroup.add(strip);
       }
+
+      // Recessed architectural ceiling downlight grid (flush matte trim + glowing warm-white lens)
+      const cols = rw >= 3.2 ? 2 : 1;
+      const rows = rd >= 3.2 ? 2 : 1;
+      const downY = isLarge ? trayY - 0.12 * F : 9.8 * F;
+      for (let gx = 0; gx < cols; gx++) {
+        for (let gz = 0; gz < rows; gz++) {
+          const ox = cols === 1 ? 0 : (gx === 0 ? -rw * 0.24 : rw * 0.24);
+          const oz = rows === 1 ? 0 : (gz === 0 ? -rd * 0.24 : rd * 0.24);
+          const trim = new THREE.Mesh(trimGeo, mats.exteriorTrim);
+          trim.position.set(cx + ox, downY, cz + oz);
+          ceilingGroup.add(trim);
+
+          const bulb = new THREE.Mesh(bulbGeo, recessedBulbMat);
+          bulb.position.set(cx + ox, downY - 0.015 * F, cz + oz);
+          ceilingGroup.add(bulb);
+        }
+      }
+    } else if (room.id === 'gf-parking') {
+      // Stilt Parking architectural soffit recessed spots & perimeter LED rail (under First Floor slab)
+      const soffitY = 10.1 * F;
+      const railL = makeBoxMesh(0.08 * F, 0.07 * F, rd - 1.8 * F, ledStripMat, false, false);
+      railL.position.set(cx - rw * 0.44, soffitY, cz);
+      ceilingGroup.add(railL);
+      const railR = makeBoxMesh(0.08 * F, 0.07 * F, rd - 1.8 * F, ledStripMat, false, false);
+      railR.position.set(cx + rw * 0.44, soffitY, cz);
+      ceilingGroup.add(railR);
+
+      [-0.28, 0.28].forEach((fx) => {
+        [-0.3, 0.0, 0.3].forEach((fz) => {
+          const trim = new THREE.Mesh(trimGeo, mats.exteriorTrim);
+          trim.position.set(cx + rw * fx, soffitY, cz + rd * fz);
+          ceilingGroup.add(trim);
+          const bulb = new THREE.Mesh(bulbGeo, recessedBulbMat);
+          bulb.position.set(cx + rw * fx, soffitY - 0.015 * F, cz + rd * fz);
+          ceilingGroup.add(bulb);
+        });
+      });
+    } else if (room.floor === 'terrace' && room.id !== 'tf-store') {
+      // Open Terrace architectural parapet linear LED strip along inner parapet wall & pergola downlights
+      const paraLed = makeBoxMesh(rw - 1.6 * F, 0.07 * F, 0.08 * F, ledStripMat, false, false);
+      paraLed.position.set(cx, 3.25 * F, bpToWorldZ(room.bounds.z2) - 0.35);
+      slabGroup.add(paraLed);
+      const spot = new THREE.Mesh(bulbGeo, recessedBulbMat);
+      spot.position.set(cx, 3.35 * F, bpToWorldZ(room.bounds.z1) + 0.45);
+      slabGroup.add(spot);
     }
-  }
 
-  // Add curated warm architectural interior lighting (budget-conscious so shaders stay super fast)
-  const lightAnchors: Record<FloorId, Array<{ x: number; z: number; intensity: number; dist: number }>> = {
-    ground: [
-      { x: 22.8, z: 7.8, intensity: 14, dist: 12 }, // Hall
-      { x: 10.0, z: 23.5, intensity: 12, dist: 10 }, // Kitchen & Pooja
-      { x: 9.2, z: 5.5, intensity: 11, dist: 9 }, // Bedroom
-    ],
-    first: [
-      { x: 22.8, z: 22.2, intensity: 15, dist: 13 }, // First Hall
-      { x: 10.7, z: 19.5, intensity: 14, dist: 12 }, // Kit cum Din
-      { x: 9.5, z: 5.5, intensity: 11, dist: 10 }, // First Bed + A-Bath
-    ],
-    second: [
-      { x: 9.2, z: 7.0, intensity: 13, dist: 11 }, // M-Bed 1 + Dressing
-      { x: 9.2, z: 25.5, intensity: 13, dist: 11 }, // M-Bed 2
-      { x: 23.0, z: 21.0, intensity: 14, dist: 12 }, // Lobby & Meditation
-    ],
-    terrace: [
-      { x: 9.5, z: 14.0, intensity: 15, dist: 14 }, // Terrace Pergola LED glow
-    ],
-  };
+    // Dedicated per-room PointLight inside lightGroup (remains active even when ceilingGroup is cut away in Plan 3D!)
+    const lightDist = Math.max(5.5, Math.min(12.5, Math.hypot(rw, rd) * 1.38));
+    const pt = new THREE.PointLight('#FFD39A', 3.0, lightDist, 1.9);
+    const ptY = room.floor === 'terrace' ? 7.6 * F : 7.3 * F;
+    pt.position.set(cx, ptY, cz);
+    lightGroup.add(pt);
 
-  for (const anchor of lightAnchors[floor.id]) {
-    const pt = new THREE.PointLight('#FFC980', anchor.intensity * 0.42, anchor.dist, 1.8);
-    pt.position.set(bpToWorldX(anchor.x), 8.5 * F, bpToWorldZ(anchor.z));
-    ceilingGroup.add(pt);
-    interiorLights.push(pt);
+    roomLights[room.id] = {
+      roomId: room.id,
+      floor: floor.id,
+      areaSqFt: room.areaSqFt,
+      isWindowShowcase: WINDOW_SHOWCASE_ROOMS.has(room.id),
+      ledStripMat,
+      recessedBulbMat,
+      pointLight: pt,
+    };
   }
 
   // Add realistic architectural RectAreaLight LED ceiling bounce in key halls on GPU
@@ -505,7 +687,7 @@ function buildFloorSlabsAndCeilings(
     const rect = new THREE.RectAreaLight('#FFD8A6', 2.4, 3.2, 2.8);
     rect.position.set(bpToWorldX(rectX), 9.1 * F, bpToWorldZ(rectZ));
     rect.lookAt(bpToWorldX(rectX), 0, bpToWorldZ(rectZ));
-    ceilingGroup.add(rect);
+    lightGroup.add(rect);
     rectLights.push(rect);
   }
 
@@ -516,19 +698,37 @@ function buildFloorSlabsAndCeilings(
     ceilingGroup.add(mumtyRoof);
   }
 
-  return { slabGroup, ceilingGroup };
+  return { slabGroup, ceilingGroup, lightGroup };
 }
 
 /**
- * Builds modern Maharashtra contemporary facade elevation accents:
- * vertical fluted teak fins, architectural RCC frame portal, exterior LED wall washers,
- * compound perimeter wall, entrance sliding gate, East Nilanga Road, and landscaped greenery.
+ * Builds ground-level site context (terrain, road, compound wall, gate, trees) AND
+ * a separate upperFacadeGroup (cantilevered slab bands, vertical teak fins, night wall-washers)
+ * so Ground Floor Plan 3D is 100% unobstructed from above while full-building Night Mode shines!
  */
-function buildExteriorContext(mats: ArchitecturalMaterialSet): THREE.Group {
+function buildExteriorContext(
+  mats: ArchitecturalMaterialSet,
+): {
+  exteriorGroup: THREE.Group;
+  upperFacadeGroup: THREE.Group;
+  exteriorNightLights: THREE.PointLight[];
+  exteriorNightLedMat: THREE.MeshStandardMaterial;
+} {
   const ext = new THREE.Group();
   ext.name = 'exterior-context';
 
-  // Ground terrain extending far to horizon fog (never a floating box!)
+  const upperFacade = new THREE.Group();
+  upperFacade.name = 'upper-facade-context';
+
+  const exteriorNightLights: THREE.PointLight[] = [];
+  const exteriorNightLedMat = new THREE.MeshStandardMaterial({
+    color: '#FFF2D6',
+    emissive: new THREE.Color('#FFB95C'),
+    emissiveIntensity: 0.4,
+    roughness: 0.2,
+  });
+
+  // Ground terrain extending far to horizon fog
   const terrain = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), mats.groundEarth);
   terrain.rotation.x = -Math.PI / 2;
   terrain.position.y = -0.04;
@@ -567,40 +767,123 @@ function buildExteriorContext(mats: ArchitecturalMaterialSet): THREE.Group {
   cN.position.set(bpToWorldX(32.2), compH / 2, bpToWorldZ(19.0));
   ext.add(cN);
 
-  // Front East gate pillars with warm architectural LED sconce strips
+  // Front East gate pillars with luxury Night Mode vertical architectural LED sconces & crown caps
   [0.2, 15.8, 31.8].forEach((px) => {
     const pillar = makeBoxMesh(1.4 * F, 6.5 * F, 1.4 * F, mats.exteriorTrim, true, true);
     pillar.position.set(bpToWorldX(px), 3.25 * F, bpToWorldZ(38.4));
     ext.add(pillar);
-    const sconce = makeBoxMesh(0.14 * F, 3.8 * F, 0.1 * F, mats.ledWarm, false, false);
-    sconce.position.set(bpToWorldX(px), 3.6 * F, bpToWorldZ(39.12));
+
+    const sconce = makeBoxMesh(0.16 * F, 4.2 * F, 0.12 * F, exteriorNightLedMat, false, false);
+    sconce.position.set(bpToWorldX(px), 3.6 * F, bpToWorldZ(39.14));
     ext.add(sconce);
+
+    const capLamp = makeBoxMesh(1.1 * F, 0.14 * F, 1.1 * F, exteriorNightLedMat, false, false);
+    capLamp.position.set(bpToWorldX(px), 6.58 * F, bpToWorldZ(38.4));
+    ext.add(capLamp);
   });
 
-  // Left half of front compound wall with horizontal warm wood & dark steel louvers
+  // Modern architectural garden bollard lamps along East arrival curb
+  [5.0, 11.2, 30.8].forEach((bx) => {
+    const post = makeBoxMesh(0.32 * F, 2.2 * F, 0.32 * F, mats.exteriorTrim, true, true);
+    post.position.set(bpToWorldX(bx), 1.1 * F, bpToWorldZ(39.1));
+    ext.add(post);
+    const head = makeBoxMesh(0.34 * F, 0.36 * F, 0.34 * F, exteriorNightLedMat, false, false);
+    head.position.set(bpToWorldX(bx), 1.95 * F, bpToWorldZ(39.1));
+    ext.add(head);
+  });
+
+  // Left half of front compound wall with warm night coping wash strip
   const frontWallL = makeBoxMesh(14.5 * F, 4.8 * F, 0.5 * F, mats.wallExterior, true, true);
   frontWallL.position.set(bpToWorldX(8.0), 2.4 * F, bpToWorldZ(38.4));
   ext.add(frontWallL);
-  // Open modern architectural sliding gate leaves neatly parked open on North edge for clear parking entry
+  const wallStrip = makeBoxMesh(13.8 * F, 0.08 * F, 0.12 * F, exteriorNightLedMat, false, false);
+  wallStrip.position.set(bpToWorldX(8.0), 4.65 * F, bpToWorldZ(38.7));
+  ext.add(wallStrip);
+
+  // Open modern architectural sliding gate leaf parked neatly open on North edge for clear parking entry
   const gateLeaf = makeBoxMesh(4.5 * F, 5.2 * F, 0.2 * F, mats.woodFluted, true, true);
   gateLeaf.position.set(bpToWorldX(18.2), 2.6 * F, bpToWorldZ(38.4));
   ext.add(gateLeaf);
 
+  // --- UPPER FACADE GROUP (hidden during Ground Floor Plan 3D / isolated floor views!) ---
   // Vertical architectural teak louver fins along East front facade (stair tower bay)
   for (let fx = 3.2; fx <= 15.2; fx += 2.0) {
     const fin = makeBoxMesh(0.24 * F, 21.5 * F, 0.65 * F, mats.woodTeak, true, true);
     fin.position.set(bpToWorldX(fx), 22.0 * F, bpToWorldZ(38.05));
-    ext.add(fin);
+    upperFacade.add(fin);
   }
-  // Contemporary dark cantilevered architectural slab bands wrapping each elevation level
+
+  // Contemporary dark cantilevered architectural perimeter fascia trim bands (HOLLOW interior so stairwells stay 100% open!)
   [12.0, 22.5, 33.0].forEach((elevFt) => {
-    const band = makeBoxMesh(28.5 * F, 0.52 * F, 38.2 * F, mats.exteriorTrim, true, true);
-    band.position.set(bpToWorldX(16.0), (elevFt - 0.28) * F, bpToWorldZ(19.0));
-    ext.add(band);
+    const bandY = (elevFt - 0.26) * F;
+    const bandH = 0.54 * F;
+    const trimT = 0.52 * F;
+    // West & East exterior fascia edges (z = 0.1 and z = 37.9)
+    const westEdge = makeBoxMesh(28.5 * F, bandH, trimT, mats.exteriorTrim, true, true);
+    westEdge.position.set(bpToWorldX(16.0), bandY, bpToWorldZ(0.1));
+    upperFacade.add(westEdge);
+
+    const eastEdge = makeBoxMesh(28.5 * F, bandH, trimT, mats.exteriorTrim, true, true);
+    eastEdge.position.set(bpToWorldX(16.0), bandY, bpToWorldZ(37.9));
+    upperFacade.add(eastEdge);
+
+    // South & North exterior fascia edges (x = 2.0 and x = 30.0)
+    const southEdge = makeBoxMesh(trimT, bandH, 38.2 * F, mats.exteriorTrim, true, true);
+    southEdge.position.set(bpToWorldX(2.0), bandY, bpToWorldZ(19.0));
+    upperFacade.add(southEdge);
+
+    const northEdge = makeBoxMesh(trimT, bandH, 38.2 * F, mats.exteriorTrim, true, true);
+    northEdge.position.set(bpToWorldX(30.0), bandY, bpToWorldZ(19.0));
+    upperFacade.add(northEdge);
+
+    // Crisp warm architectural linear LED strip tucked under the East & North cantilevered soffit edges!
+    const eastEdgeLed = makeBoxMesh(28.0 * F, 0.1 * F, 0.14 * F, exteriorNightLedMat, false, false);
+    eastEdgeLed.position.set(bpToWorldX(16.0), (elevFt - 0.58) * F, bpToWorldZ(38.14));
+    upperFacade.add(eastEdgeLed);
+
+    const northEdgeLed = makeBoxMesh(0.14 * F, 0.1 * F, 37.6 * F, exteriorNightLedMat, false, false);
+    northEdgeLed.position.set(bpToWorldX(30.28), (elevFt - 0.58) * F, bpToWorldZ(19.0));
+    upperFacade.add(northEdgeLed);
   });
-  const frameLed = makeBoxMesh(27.2 * F, 0.08 * F, 0.12 * F, mats.ledWarm, false, false);
-  frameLed.position.set(bpToWorldX(16.0), 32.35 * F, bpToWorldZ(38.12));
-  ext.add(frameLed);
+
+  // Architectural up/down wall-washer sconces on East facade columns (First & Second Floor galleries)
+  const sconceCoords: Array<[number, number, number]> = [
+    [2.6, 16.5, 38.0],
+    [15.8, 16.5, 38.0],
+    [29.5, 16.5, 37.9],
+    [2.6, 27.0, 38.0],
+    [15.8, 27.0, 38.0],
+    [29.5, 27.0, 37.9],
+  ];
+  sconceCoords.forEach(([sx, sy, sz]) => {
+    const housing = makeBoxMesh(0.32 * F, 0.9 * F, 0.34 * F, mats.exteriorTrim, false, false);
+    housing.position.set(bpToWorldX(sx), sy * F, bpToWorldZ(sz));
+    upperFacade.add(housing);
+    const lensUp = makeBoxMesh(0.26 * F, 0.14 * F, 0.26 * F, exteriorNightLedMat, false, false);
+    lensUp.position.set(bpToWorldX(sx), (sy + 0.52) * F, bpToWorldZ(sz));
+    upperFacade.add(lensUp);
+    const lensDown = makeBoxMesh(0.26 * F, 0.14 * F, 0.26 * F, exteriorNightLedMat, false, false);
+    lensDown.position.set(bpToWorldX(sx), (sy - 0.52) * F, bpToWorldZ(sz));
+    upperFacade.add(lensDown);
+  });
+
+  // Curated warm Night Mode architectural facade wash PointLights (dramatic luxury bungalow glow!)
+  const facadeWashSpecs: Array<{ x: number; y: number; z: number; dist: number; inUpper: boolean }> = [
+    { x: 16.0, y: 6.5, z: 40.5, dist: 16, inUpper: false }, // Entrance gate & compound warm golden welcome
+    { x: 9.2, y: 20.5, z: 40.2, dist: 15, inUpper: true }, // Fluted teak louver fin warm up/down wash
+    { x: 23.0, y: 17.5, z: 36.2, dist: 14, inUpper: true }, // First Floor Wide Gallery soffit glow
+    { x: 22.8, y: 28.5, z: 36.2, dist: 14, inUpper: true }, // Second Floor Wide Sit Out & Gallery glow
+  ];
+  for (const spec of facadeWashSpecs) {
+    const wl = new THREE.PointLight('#FFBC6E', 0, spec.dist, 1.55);
+    wl.position.set(bpToWorldX(spec.x), spec.y * F, bpToWorldZ(spec.z));
+    if (spec.inUpper) {
+      upperFacade.add(wl);
+    } else {
+      ext.add(wl);
+    }
+    exteriorNightLights.push(wl);
+  }
 
   // Natural Maharashtra neighborhood trees with realistic bark & layered organic foliage
   const treePositions = [
@@ -653,7 +936,12 @@ function buildExteriorContext(mats: ArchitecturalMaterialSet): THREE.Group {
     ext.add(p);
   });
 
-  return ext;
+  return {
+    exteriorGroup: ext,
+    upperFacadeGroup: upperFacade,
+    exteriorNightLights,
+    exteriorNightLedMat,
+  };
 }
 
 /**
@@ -668,9 +956,10 @@ export function buildCompleteHouse(
 
   const floorGroups = {} as Record<FloorId, THREE.Group>;
   const ceilingGroups = {} as Record<FloorId, THREE.Group>;
+  const lightGroups = {} as Record<FloorId, THREE.Group>;
+  const roomLights: Record<string, RoomLightingController> = {};
   const doorControllers: DoorController[] = [];
   const doorClickables: THREE.Mesh[] = [];
-  const interiorLights: THREE.PointLight[] = [];
   const rectLights: THREE.RectAreaLight[] = [];
 
   for (const floor of FLOORS) {
@@ -678,17 +967,19 @@ export function buildCompleteHouse(
     fg.name = `floor-${floor.id}`;
     fg.position.y = floor.elevationFt * F;
 
-    // 1. Slabs, room tiles, false ceiling trays, LED strips & lights
-    const { slabGroup, ceilingGroup } = buildFloorSlabsAndCeilings(
+    // 1. Slabs, room tiles, false ceiling trays, recessed downlights & per-room LED strips
+    const { slabGroup, ceilingGroup, lightGroup } = buildFloorSlabsAndCeilings(
       floor,
       mats,
       isSoftwareGl,
-      interiorLights,
+      roomLights,
       rectLights,
     );
     fg.add(slabGroup);
     fg.add(ceilingGroup);
+    fg.add(lightGroup);
     ceilingGroups[floor.id] = ceilingGroup;
+    lightGroups[floor.id] = lightGroup;
 
     // 2. Walls with accurate cutouts & glazed windows
     for (const wall of floor.walls) {
@@ -703,9 +994,12 @@ export function buildCompleteHouse(
       doorClickables.push(...controller.clickMeshes);
     }
 
-    // 4. 3D Staircases
+    // 4. 3D Staircases, mid-landings & architectural handrails
     for (const flight of floor.stairs) {
       fg.add(buildStairFlight(flight, floor.elevationFt, mats));
+    }
+    if (floor.stairs.length > 0) {
+      fg.add(buildStairLandingsAndRails(floor, mats));
     }
 
     // 5. Composite procedural furniture in every room
@@ -715,17 +1009,27 @@ export function buildCompleteHouse(
     root.add(fg);
   }
 
-  const exteriorGroup = buildExteriorContext(mats);
+  const {
+    exteriorGroup,
+    upperFacadeGroup,
+    exteriorNightLights,
+    exteriorNightLedMat,
+  } = buildExteriorContext(mats);
   root.add(exteriorGroup);
+  root.add(upperFacadeGroup);
 
   return {
     root,
     floorGroups,
     ceilingGroups,
+    lightGroups,
     exteriorGroup,
+    upperFacadeGroup,
+    exteriorNightLights,
+    exteriorNightLedMat,
+    roomLights,
     doorControllers,
     doorClickables,
-    interiorLights,
     rectLights,
   };
 }

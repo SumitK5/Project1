@@ -7,14 +7,24 @@ import {
   Footprints,
   Gamepad2,
   Map,
+  Moon,
   Orbit,
+  Sun,
 } from 'lucide-react';
 import { FLOOR_MAP, PROJECT_INFO } from './architecture/blueprints';
+import {
+  applyRoomLightingScene,
+  createDefaultRoomLighting,
+  RoomLightingMap,
+  RoomLightingSceneId,
+  updateRoomDimmer,
+} from './architecture/lighting';
 import {
   CameraMode,
   FinishPaletteId,
   FloorId,
   LightingPresetId,
+  RoomLightState,
   ViewFloorSelection,
 } from './architecture/types';
 import { BlueprintNavigator } from './components/BlueprintNavigator';
@@ -24,7 +34,9 @@ import { EngineHudSnapshot, HouseEngine } from './three/HouseEngine';
 
 const INITIAL_HUD: EngineHudSnapshot = {
   cameraMode: 'orbit',
+  viewFloor: 'all',
   activeFloor: 'first',
+  currentRoomId: 'ff-hall',
   currentRoomName: 'Jivane Residence',
   currentRoomDims: "32' × 38' East Plot",
   playerBpX: 20.6,
@@ -52,6 +64,9 @@ export default function App() {
   const [autoOpenDoors, setAutoOpenDoors] = useState(false);
   const [lightingPreset, setLightingPreset] = useState<LightingPresetId>('morning');
   const [interiorLeds, setInteriorLeds] = useState(true);
+  const [roomLighting, setRoomLighting] = useState<RoomLightingMap>(() =>
+    createDefaultRoomLighting(),
+  );
   const [finishPalette, setFinishPalette] = useState<FinishPaletteId>('alabaster-teak');
 
   const [activeTourId, setActiveTourId] = useState('tour-full-building');
@@ -74,7 +89,10 @@ export default function App() {
     if (!mount) return;
 
     const engine = new HouseEngine(mount, {
-      onHudUpdate: (snap) => setHud(snap),
+      onHudUpdate: (snap) => {
+        setHud(snap);
+        setViewFloor(snap.viewFloor);
+      },
       onVideoRecorded: (url, filename) => setRecordedVideo({ url, filename }),
     });
     engineRef.current = engine;
@@ -141,7 +159,45 @@ export default function App() {
     }
   };
 
+  const handleSelectLighting = (id: LightingPresetId) => {
+    setLightingPreset(id);
+    engineRef.current?.setLightingPreset(id);
+  };
+
+  const handleQuickNightToggle = () => {
+    const next: LightingPresetId = lightingPreset === 'night' ? 'morning' : 'night';
+    handleSelectLighting(next);
+  };
+
+  const handleUpdateRoomDimmer = (roomId: string, patch: Partial<RoomLightState>) => {
+    setRoomLighting((prev) => {
+      const next = updateRoomDimmer(prev, roomId, patch);
+      engineRef.current?.setRoomLighting(roomId, patch);
+      return next;
+    });
+    if (!interiorLeds) {
+      setInteriorLeds(true);
+      engineRef.current?.setInteriorLeds(true);
+    }
+  };
+
+  const handleApplyLightingScene = (
+    scene: RoomLightingSceneId,
+    floorScope: FloorId | 'all',
+  ) => {
+    setRoomLighting((prev) => {
+      const next = applyRoomLightingScene(prev, scene, floorScope);
+      engineRef.current?.setRoomLightingMap(next);
+      return next;
+    });
+    if (scene !== 'all-off' && !interiorLeds) {
+      setInteriorLeds(true);
+      engineRef.current?.setInteriorLeds(true);
+    }
+  };
+
   const showJoystick = hud.cameraMode === 'walk' && (isCompactViewport || joystickForced);
+  const isNight = lightingPreset === 'night';
 
   return (
     <div
@@ -150,6 +206,7 @@ export default function App() {
       data-active-floor={hud.activeFloor}
       data-tour-playing={String(hud.tourPlaying)}
       data-view-floor={viewFloor}
+      data-lighting-preset={lightingPreset}
     >
       {/* Isolated WebGL Canvas Mount */}
       <div
@@ -176,7 +233,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* Right: Primary Camera Mode Switcher + Blueprint Plan Button */}
+        {/* Right: Primary Camera Mode Switcher + Quick Night Mode + Blueprints */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           <nav
             aria-label="Camera view modes"
@@ -187,7 +244,7 @@ export default function App() {
                 { id: 'orbit', label: 'Orbit', icon: Orbit },
                 { id: 'walk', label: 'Walk', icon: Footprints },
                 { id: 'top', label: 'Plan 3D', icon: Eye },
-                { id: 'tour', label: 'Vlog Tour', icon: Film },
+                { id: 'tour', label: 'Home Tour', icon: Film },
               ] as const
             ).map(({ id, label, icon: Icon }) => (
               <button
@@ -205,6 +262,26 @@ export default function App() {
               </button>
             ))}
           </nav>
+
+          {/* One-Click Night Mode Toggle */}
+          <button
+            type="button"
+            onClick={handleQuickNightToggle}
+            aria-label={isNight ? 'Switch to Morning Sun' : 'Switch to Night Mode'}
+            title={isNight ? 'Switch to Morning Sun' : 'Switch to Night Mode'}
+            className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              isNight
+                ? 'bg-[#D4A65A] text-[#141518] border-[#D4A65A]'
+                : 'bg-[#16171A]/90 hover:bg-[#222429] text-[#F4F2EE] border-white/14'
+            }`}
+          >
+            {isNight ? (
+              <Sun className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Moon className="w-3.5 h-3.5 text-[#D4A65A] shrink-0" />
+            )}
+            <span className="hidden md:inline">{isNight ? 'Day' : 'Night'}</span>
+          </button>
 
           {hud.cameraMode === 'walk' && !isCompactViewport && (
             <button
@@ -272,7 +349,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Vlogging POV Cinema Caption Bar (Active during Tour Playback) */}
+      {/* Homeowner Walkthrough Caption Bar (Active during Tour Playback) */}
       {hud.cameraMode === 'tour' && hud.tourCaption && (
         <div className="fixed top-[72px] left-1/2 -translate-x-1/2 z-30 max-w-xl w-[92vw] px-4 py-2.5 rounded-xl bg-[#141518]/90 border border-white/14 text-center pointer-events-none">
           <div className="text-[11px] font-medium text-[#D4A65A]">
@@ -301,6 +378,8 @@ export default function App() {
         collapsed={dockCollapsed}
         onToggleCollapsed={() => setDockCollapsed((c) => !c)}
         viewFloor={viewFloor}
+        activeFloor={hud.activeFloor}
+        currentRoomId={hud.currentRoomId}
         onSelectFloor={handleSelectFloor}
         exploded={exploded}
         onExplodedChange={(v) => {
@@ -339,16 +418,16 @@ export default function App() {
         }}
         onToggleRecording={() => engineRef.current?.toggleVideoRecording()}
         lightingPreset={lightingPreset}
-        onSelectLighting={(id) => {
-          setLightingPreset(id);
-          engineRef.current?.setLightingPreset(id);
-        }}
+        onSelectLighting={handleSelectLighting}
         interiorLeds={interiorLeds}
         onToggleInteriorLeds={() => {
           const next = !interiorLeds;
           setInteriorLeds(next);
           engineRef.current?.setInteriorLeds(next);
         }}
+        roomLighting={roomLighting}
+        onUpdateRoomDimmer={handleUpdateRoomDimmer}
+        onApplyLightingScene={handleApplyLightingScene}
         rayReflections={hud.rayReflectionsEnabled}
         onToggleRayReflections={() =>
           engineRef.current?.setRayReflections(!hud.rayReflectionsEnabled)

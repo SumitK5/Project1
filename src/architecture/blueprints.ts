@@ -57,11 +57,14 @@ export const LIGHTING_PRESETS: Record<LightingPreset['id'], LightingPreset> = {
     skyHorizon: '#E9CFAF',
     fogColor: '#DEC9B0',
     exposure: 0.96,
-    interiorLedBoost: 1.05,
+    envIntensity: 0.42,
+    interiorLedBoost: 1.0,
+    exteriorNightBoost: 0.15,
+    starIntensity: 0,
   },
   midday: {
     id: 'midday',
-    label: 'Maharashtra Noon',
+    label: 'Noon Daylight',
     timeLabel: '12:40 IST · Crisp Daylight',
     sunAzimuthDeg: 172, // High southern arc (18.5 deg N latitude)
     sunElevationDeg: 62,
@@ -74,7 +77,10 @@ export const LIGHTING_PRESETS: Record<LightingPreset['id'], LightingPreset> = {
     skyHorizon: '#CFDCE8',
     fogColor: '#C8D6E4',
     exposure: 0.94,
-    interiorLedBoost: 0.8,
+    envIntensity: 0.46,
+    interiorLedBoost: 0.78,
+    exteriorNightBoost: 0.05,
+    starIntensity: 0,
   },
   golden: {
     id: 'golden',
@@ -91,24 +97,50 @@ export const LIGHTING_PRESETS: Record<LightingPreset['id'], LightingPreset> = {
     skyHorizon: '#DC9762',
     fogColor: '#CE956D',
     exposure: 0.96,
-    interiorLedBoost: 1.4,
+    envIntensity: 0.36,
+    interiorLedBoost: 1.35,
+    exteriorNightBoost: 0.75,
+    starIntensity: 0.1,
   },
   evening: {
     id: 'evening',
-    label: 'Architectural LEDs',
-    timeLabel: '20:10 IST · Warm Interior Glow',
-    sunAzimuthDeg: 245,
-    sunElevationDeg: 16,
-    sunColor: '#5B74A8',
-    sunIntensity: 0.35,
-    hemiSky: '#24304B',
-    hemiGround: '#1D1814',
-    hemiIntensity: 0.28,
-    skyTop: '#0E1320',
-    skyHorizon: '#1D2436',
-    fogColor: '#161C29',
-    exposure: 1.06,
-    interiorLedBoost: 2.1,
+    label: 'Blue Hour',
+    timeLabel: '19:05 IST · Twilight Glow',
+    sunAzimuthDeg: 255,
+    sunElevationDeg: 10,
+    sunColor: '#6D88C4',
+    sunIntensity: 0.48,
+    hemiSky: '#2A3B62',
+    hemiGround: '#241D18',
+    hemiIntensity: 0.3,
+    skyTop: '#131D34',
+    skyHorizon: '#2D3C5C',
+    fogColor: '#1E283D',
+    exposure: 1.05,
+    envIntensity: 0.2,
+    interiorLedBoost: 1.85,
+    exteriorNightBoost: 1.55,
+    starIntensity: 0.45,
+  },
+  night: {
+    id: 'night',
+    label: 'Night Mode',
+    timeLabel: '21:15 IST · Luxury Night Facade',
+    sunAzimuthDeg: 120,
+    sunElevationDeg: 38,
+    sunColor: '#8AA7DE', // Cool silvery moonlight rim from East-North sky
+    sunIntensity: 0.32,
+    hemiSky: '#16213B',
+    hemiGround: '#1A1410',
+    hemiIntensity: 0.24,
+    skyTop: '#050812',
+    skyHorizon: '#10182A',
+    fogColor: '#0B101D',
+    exposure: 1.12,
+    envIntensity: 0.12,
+    interiorLedBoost: 2.35,
+    exteriorNightBoost: 2.4,
+    starIntensity: 1.0,
   },
 };
 
@@ -419,7 +451,7 @@ const GROUND_FLOOR: FloorSpec = {
       x1: 10.6, z1: 14.8, x2: 10.6, z2: 19.4,
       thickness: INT_T, height: CLEAR_H,
       openings: [
-        { type: 'door', id: 'gf-wc-door', start: 0.7, width: 2.4, sillHeight: 0, height: 7.0 },
+        { type: 'door', id: 'gf-wc-door', start: 0.4, width: 2.4, sillHeight: 0, height: 7.0 },
       ],
     },
     {
@@ -427,6 +459,13 @@ const GROUND_FLOOR: FloorSpec = {
       floor: 'ground',
       x1: 5.4, z1: 19.4, x2: 13.4, z2: 19.4,
       thickness: INT_T, height: CLEAR_H,
+    },
+    // Solid wall closing Ground Floor Dry Utility from exterior staircase (matches Ground Floor CAD!)
+    {
+      id: 'gf-w-util-stair-sep',
+      floor: 'ground',
+      x1: 2.4, z1: 29.8, x2: 5.4, z2: 29.8,
+      thickness: EXT_T, height: CLEAR_H, exterior: true,
     },
     // Kitchen bottom wall (facing exterior stair)
     {
@@ -511,11 +550,11 @@ const GROUND_FLOOR: FloorSpec = {
       roomA: 'Corridor',
       roomB: 'Ground WC',
       hingeX: 10.6,
-      hingeZ: 17.9,
+      hingeZ: 15.2,
       width: 2.4,
       height: 7.0,
-      closedAngle: -Math.PI / 2,
-      swingDelta: -Math.PI / 2, // Swings inward (-X) into WC
+      closedAngle: Math.PI / 2,
+      swingDelta: Math.PI / 2, // Swings inward (-X) against WC top wall per CAD arc
       style: 'bath',
     },
     {
@@ -534,18 +573,19 @@ const GROUND_FLOOR: FloorSpec = {
     },
   ],
   stairs: [
-    // Exterior dog-leg staircase rising from Ground (y=0.2) to First Floor (y=12.0)
+    // Exterior dog-leg staircase rising from Ground Parking (y=0.2) -> West Mid-Landing (6.1) -> First Wide Gallery (12.0)
+    // Per CAD arrow: lower flight (front/road side) climbs West (x-), upper flight (kitchen side) climbs East (x+)
     {
       id: 'gf-stair-flight1',
       floor: 'ground',
-      x1: 5.6, z1: 30.2, x2: 15.6, z2: 33.8,
-      yStart: 0.4, yEnd: 6.2, direction: 'x-', steps: 10,
+      x1: 5.6, z1: 33.9, x2: 15.6, z2: 37.3,
+      yStart: 0.2, yEnd: 6.1, direction: 'x-', steps: 10,
     },
     {
       id: 'gf-stair-flight2',
       floor: 'ground',
-      x1: 5.6, z1: 33.9, x2: 15.6, z2: 37.3,
-      yStart: 6.2, yEnd: 12.0, direction: 'x+', steps: 10,
+      x1: 5.6, z1: 30.1, x2: 15.8, z2: 33.7,
+      yStart: 6.1, yEnd: 12.0, direction: 'x+', steps: 10,
     },
   ],
 };
@@ -577,8 +617,8 @@ const FIRST_FLOOR: FloorSpec = {
       floorMaterial: 'marble',
       accentWall: 'south',
       hasFalseCeiling: true,
-      spawnPoint: { x: 20.6, z: 26.8 },
-      spawnYaw: -0.25,
+      spawnPoint: { x: 19.6, z: 24.8 },
+      spawnYaw: -0.45,
       description: 'Grand family living hall with U-shaped designer sofas, marble center table, backlit TV feature wall, and seamless dining flow.',
       blueprintPin: { u: 0.65, v: 0.46 },
     },
@@ -717,7 +757,7 @@ const FIRST_FLOOR: FloorSpec = {
         { type: 'door', id: 'ff-bed-door', start: 10.3, width: 3.0, sillHeight: 0, height: 7.2 },
       ],
     },
-    // Dry utility inner wall (Kitchen/Dining left wall)
+    // Dry utility inner wall (Kitchen/Dining left wall; stove sits in bottom-left corner per CAD)
     {
       id: 'ff-w-util-inner',
       floor: 'first',
@@ -727,7 +767,16 @@ const FIRST_FLOOR: FloorSpec = {
         { type: 'door', id: 'ff-util-top-door', start: 0.4, width: 2.6, sillHeight: 0, height: 7.0 },
         { type: 'window', id: 'ff-win-din-s', start: 4.0, width: 4.6, sillHeight: 2.6, height: 5.2 },
         { type: 'window', id: 'ff-win-kit-s', start: 10.0, width: 4.6, sillHeight: 3.4, height: 4.2 },
-        { type: 'door', id: 'ff-util-bot-door', start: 15.2, width: 2.5, sillHeight: 0, height: 7.0 },
+      ],
+    },
+    // Dry utility bottom wall (door opening into Dry Utility at bottom-left per CAD)
+    {
+      id: 'ff-w-util-bottom',
+      floor: 'first',
+      x1: 2.4, z1: 29.8, x2: 5.4, z2: 29.8,
+      thickness: EXT_T, height: CLEAR_H, exterior: true,
+      openings: [
+        { type: 'door', id: 'ff-util-bot-door', start: 0.2, width: 2.5, sillHeight: 0, height: 7.0 },
       ],
     },
     // Central spine: BED <-> A-BATH (door!) + Staircase + Open Kitchen/Hall Arch + TV Wall
@@ -817,6 +866,13 @@ const FIRST_FLOOR: FloorSpec = {
       x1: 2.2, z1: 11.6, x2: 2.2, z2: 29.8,
       thickness: 0.25, height: 3.4, isGlassRailing: true,
     },
+    // Safety glass balustrade along Wide Gallery edge overlooking lower exterior stair flight
+    {
+      id: 'ff-rail-stair-drop',
+      floor: 'first',
+      x1: 15.9, z1: 33.8, x2: 15.9, z2: 37.6,
+      thickness: 0.22, height: 3.4, isGlassRailing: true,
+    },
   ],
   doors: [
     {
@@ -893,14 +949,14 @@ const FIRST_FLOOR: FloorSpec = {
       id: 'ff-util-bot-door',
       floor: 'first',
       label: 'Utility South Door',
-      roomA: 'Kitchen cum Dining',
+      roomA: 'Staircase Gallery',
       roomB: 'Dry Utility',
-      hingeX: 5.4,
-      hingeZ: 29.3,
+      hingeX: 2.6,
+      hingeZ: 29.8,
       width: 2.5,
       height: 7.0,
-      closedAngle: -Math.PI / 2,
-      swingDelta: -Math.PI / 2, // Swings outward (-X) into Dry Utility
+      closedAngle: 0,
+      swingDelta: -Math.PI / 2, // Swings inward (-Z) into Dry Utility per CAD arc
       style: 'interior',
     },
   ],
@@ -909,20 +965,20 @@ const FIRST_FLOOR: FloorSpec = {
     {
       id: 'ff-ustair-1',
       floor: 'first',
-      x1: 16.4, z1: 9.2, x2: 20.0, z2: 14.4,
-      yStart: 12.0, yEnd: 15.8, direction: 'z-', steps: 7,
+      x1: 16.4, z1: 9.2, x2: 19.9, z2: 14.4,
+      yStart: 12.0, yEnd: 15.5, direction: 'z-', steps: 7,
     },
     {
       id: 'ff-ustair-2',
       floor: 'first',
-      x1: 20.0, z1: 5.9, x2: 25.8, z2: 9.2,
-      yStart: 15.8, yEnd: 18.8, direction: 'x+', steps: 6,
+      x1: 19.9, z1: 5.9, x2: 25.7, z2: 9.2,
+      yStart: 15.5, yEnd: 19.0, direction: 'x+', steps: 7,
     },
     {
       id: 'ff-ustair-3',
       floor: 'first',
-      x1: 25.8, z1: 9.2, x2: 29.2, z2: 14.4,
-      yStart: 18.8, yEnd: 22.5, direction: 'z+', steps: 7,
+      x1: 25.7, z1: 9.2, x2: 29.2, z2: 14.4,
+      yStart: 19.0, yEnd: 22.5, direction: 'z+', steps: 7,
     },
   ],
 };
@@ -1121,7 +1177,8 @@ const SECOND_FLOOR: FloorSpec = {
         { type: 'window', id: 'sf-win-mbed2-s', start: 22.0, width: 5.4, sillHeight: 2.8, height: 5.0 },
       ],
     },
-    // Central spine wall (divides M-BED 1 & M-BED 2 from Dressing/Stair/Lobby/Corridor/SitOut)
+    // Central spine wall (divides M-BED 1 & M-BED 2 from Dressing/Stair/Lobby/SitOut)
+    // Per CAD: opens directly into the recessed Master Suite Foyer between z=13.6 and z=19.0!
     {
       id: 'sf-w-spine',
       floor: 'second',
@@ -1130,10 +1187,8 @@ const SECOND_FLOOR: FloorSpec = {
       openings: [
         // Open wide entry from M-BED 1 into DRESSING
         { type: 'arch', id: 'sf-arch-dress', start: 0.4, width: 4.6, sillHeight: 0, height: 8.2 },
-        // Entry door to M-BED 1 from Lobby/Corridor
-        { type: 'door', id: 'sf-mbed1-door', start: 10.0, width: 3.0, sillHeight: 0, height: 7.2 },
-        // Entry door to M-BED 2 from Lobby/Corridor
-        { type: 'door', id: 'sf-mbed2-door', start: 19.0, width: 3.0, sillHeight: 0, height: 7.2 },
+        // Open Master Suite Foyer passage between Lobby and M-BED 1 / M-BED 2 doors (z=13.6..19.0)
+        { type: 'arch', id: 'sf-arch-master-foyer', start: 13.2, width: 5.4, sillHeight: 0, height: 8.6 },
       ],
     },
     // DRESSING <-> A-BATH (8-5) partition wall
@@ -1153,28 +1208,32 @@ const SECOND_FLOOR: FloorSpec = {
       x1: 16.0, z1: 5.6, x2: 29.6, z2: 5.6,
       thickness: INT_T, height: CLEAR_H,
     },
-    // Solid wall between M-BED 1 and A-BATH (9-5) + corridor alcove
+    // Bottom wall of M-BED 1: separates M-BED 1 from A-BATH (9-5) on left and holds M-BED 1 door into Foyer on right!
     {
       id: 'sf-w-mbed1-bottom',
       floor: 'second',
       x1: 2.4, z1: 13.6, x2: 16.0, z2: 13.6,
       thickness: INT_T, height: CLEAR_H,
+      openings: [
+        { type: 'door', id: 'sf-mbed1-door', start: 10.2, width: 3.0, sillHeight: 0, height: 7.2 },
+      ],
     },
-    // A-BATH (9-5) right wall (solid separation from M-BED 2 corridor)
+    // A-BATH (9-5) right wall (solid separation from recessed Master Foyer)
     {
       id: 'sf-w-abath2-right',
       floor: 'second',
       x1: 12.0, z1: 13.6, x2: 12.0, z2: 19.0,
       thickness: INT_T, height: CLEAR_H,
     },
-    // A-BATH (9-5) bottom wall (opens ONLY into M-BED 2!)
+    // Bottom wall of A-BATH (9-5) & top wall of M-BED 2: A-BATH 2 door on left, M-BED 2 entry door from Foyer on right!
     {
       id: 'sf-w-abath2-bottom',
       floor: 'second',
-      x1: 2.4, z1: 19.0, x2: 12.4, z2: 19.0,
+      x1: 2.4, z1: 19.0, x2: 16.0, z2: 19.0,
       thickness: INT_T, height: CLEAR_H,
       openings: [
         { type: 'door', id: 'sf-abath2-door', start: 6.8, width: 2.5, sillHeight: 0, height: 7.0 },
+        { type: 'door', id: 'sf-mbed2-door', start: 10.2, width: 3.0, sillHeight: 0, height: 7.2 },
       ],
     },
     // M-BED 2 front wall (to Wide Gallery)
@@ -1239,20 +1298,27 @@ const SECOND_FLOOR: FloorSpec = {
       x1: 29.6, z1: 30.0, x2: 29.6, z2: 37.6,
       thickness: 0.25, height: 3.4, isGlassRailing: true,
     },
+    // Glass safety balustrade across central stairwell void (keeps left stair start & right arrival open!)
+    {
+      id: 'sf-rail-stair-void',
+      floor: 'second',
+      x1: 20.0, z1: 14.5, x2: 25.6, z2: 14.5,
+      thickness: 0.22, height: 3.3, isGlassRailing: true,
+    },
   ],
   doors: [
     {
       id: 'sf-mbed1-door',
       floor: 'second',
       label: 'Master Bedroom 1 Door',
-      roomA: 'Lobby Corridor',
+      roomA: 'Master Foyer',
       roomB: 'Master Bedroom 1',
-      hingeX: 16.0,
-      hingeZ: 13.4,
+      hingeX: 15.6,
+      hingeZ: 13.6,
       width: 3.0,
       height: 7.2,
-      closedAngle: -Math.PI / 2,
-      swingDelta: -Math.PI / 2, // Swings inward (-X) into M-BED 1
+      closedAngle: Math.PI,
+      swingDelta: Math.PI / 2, // Swings inward (-Z) into M-BED 1 against spine wall per CAD arc
       style: 'interior',
     },
     {
@@ -1287,14 +1353,14 @@ const SECOND_FLOOR: FloorSpec = {
       id: 'sf-mbed2-door',
       floor: 'second',
       label: 'Master Bedroom 2 Door',
-      roomA: 'Lobby Corridor',
+      roomA: 'Master Foyer',
       roomB: 'Master Bedroom 2',
-      hingeX: 16.0,
-      hingeZ: 19.4,
+      hingeX: 15.6,
+      hingeZ: 19.0,
       width: 3.0,
       height: 7.2,
-      closedAngle: Math.PI / 2,
-      swingDelta: Math.PI / 2, // Swings inward (-X) into M-BED 2
+      closedAngle: Math.PI,
+      swingDelta: -Math.PI / 2, // Swings inward (+Z) into M-BED 2 against spine wall per CAD arc
       style: 'interior',
     },
     {
@@ -1336,7 +1402,7 @@ const SECOND_FLOOR: FloorSpec = {
       width: 3.2,
       height: 7.4,
       closedAngle: 0,
-      swingDelta: Math.PI / 2, // Swings outward (+Z) into Wide Sit Out per blueprint arc
+      swingDelta: -Math.PI / 2, // Swings inward (-Z) against spine wall per CAD arc
       style: 'glass',
     },
   ],
@@ -1345,20 +1411,20 @@ const SECOND_FLOOR: FloorSpec = {
     {
       id: 'sf-ustair-1',
       floor: 'second',
-      x1: 16.4, z1: 9.2, x2: 20.0, z2: 14.4,
-      yStart: 22.5, yEnd: 26.3, direction: 'z-', steps: 7,
+      x1: 16.4, z1: 9.2, x2: 19.9, z2: 14.4,
+      yStart: 22.5, yEnd: 26.0, direction: 'z-', steps: 7,
     },
     {
       id: 'sf-ustair-2',
       floor: 'second',
-      x1: 20.0, z1: 5.9, x2: 25.8, z2: 9.2,
-      yStart: 26.3, yEnd: 29.3, direction: 'x+', steps: 6,
+      x1: 19.9, z1: 5.9, x2: 25.7, z2: 9.2,
+      yStart: 26.0, yEnd: 29.5, direction: 'x+', steps: 7,
     },
     {
       id: 'sf-ustair-3',
       floor: 'second',
-      x1: 25.8, z1: 9.2, x2: 29.2, z2: 14.4,
-      yStart: 29.3, yEnd: 33.0, direction: 'z+', steps: 7,
+      x1: 25.7, z1: 9.2, x2: 29.2, z2: 14.4,
+      yStart: 29.5, yEnd: 33.0, direction: 'z+', steps: 7,
     },
   ],
 };
@@ -1473,15 +1539,15 @@ const TERRACE_FLOOR: FloorSpec = {
       floor: 'terrace',
       x1: 16.0, z1: 0.4, x2: 16.0, z2: 17.6,
       thickness: EXT_T, height: 9.0, exterior: true,
-      openings: [
-        { type: 'door', id: 'tf-store-door', start: 1.8, width: 2.6, sillHeight: 0, height: 7.0 },
-      ],
     },
     {
       id: 'tf-w-store-div',
       floor: 'terrace',
       x1: 16.0, z1: 5.6, x2: 29.6, z2: 5.6,
       thickness: INT_T, height: 9.0,
+      openings: [
+        { type: 'door', id: 'tf-store-door', start: 0.4, width: 2.6, sillHeight: 0, height: 7.0 },
+      ],
     },
     {
       id: 'tf-w-tower-front',
@@ -1493,20 +1559,27 @@ const TERRACE_FLOOR: FloorSpec = {
         { type: 'window', id: 'tf-win-tower-e', start: 5.5, width: 5.0, sillHeight: 3.0, height: 4.5 },
       ],
     },
+    // Safety glass balustrade inside Terrace Mumty guarding the open stairwell void (leaves Store walkway clear)
+    {
+      id: 'tf-rail-stair-void',
+      floor: 'terrace',
+      x1: 19.4, z1: 14.5, x2: 25.6, z2: 14.5,
+      thickness: 0.22, height: 3.3, isGlassRailing: true,
+    },
   ],
   doors: [
     {
       id: 'tf-store-door',
       floor: 'terrace',
       label: 'Terrace Store Door',
-      roomA: 'Open Terrace',
+      roomA: 'Staircase Tower',
       roomB: 'Terrace Store Room',
-      hingeX: 16.0,
-      hingeZ: 2.2,
+      hingeX: 16.4,
+      hingeZ: 5.6,
       width: 2.6,
       height: 7.0,
-      closedAngle: Math.PI / 2,
-      swingDelta: -Math.PI / 2, // Swings inward (+X) into Store per blueprint arc
+      closedAngle: 0,
+      swingDelta: -Math.PI / 2, // Swings inward (-Z) into Store against left wall per CAD arc
       style: 'interior',
     },
     {

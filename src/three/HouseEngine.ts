@@ -14,9 +14,16 @@ import {
   worldToBpZ,
 } from '../architecture/blueprints';
 import {
+  computeRoomLightOutput,
+  createDefaultRoomLighting,
+  RoomLightingMap,
+  updateRoomDimmer,
+} from '../architecture/lighting';
+import {
   findNearestDoor,
   getFloorElevationAt,
   getRoomAtPosition,
+  resolveContinuousStairElevation,
   resolveWalkMovement,
 } from '../architecture/physics';
 import { evaluateTourAt, getTourById } from '../architecture/tours';
@@ -25,17 +32,20 @@ import {
   FinishPaletteId,
   FloorId,
   LightingPresetId,
+  RoomLightState,
   TourDefinition,
   ViewFloorSelection,
 } from '../architecture/types';
-import { buildCompleteHouse, BuiltHouse, DoorController } from './houseBuilder';
+import { buildCompleteHouse, BuiltHouse } from './houseBuilder';
 import { ArchitecturalMaterialSet, createArchitecturalMaterials } from './materials';
 
 const F = FT_TO_M;
 
 export interface EngineHudSnapshot {
   cameraMode: CameraMode;
+  viewFloor: ViewFloorSelection;
   activeFloor: FloorId;
+  currentRoomId: string;
   currentRoomName: string;
   currentRoomDims: string;
   playerBpX: number;
@@ -75,14 +85,15 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-/** Creates a subtle vertical gradient architectural sky dome */
+/** Creates a vertical gradient architectural sky dome with procedural crisp Night Mode starfield */
 function createSkyDome(): {
   mesh: THREE.Mesh;
-  setColors: (topHex: string, horizonHex: string) => void;
+  setColors: (topHex: string, horizonHex: string, starIntensity: number) => void;
 } {
   const uniforms = {
     topColor: { value: new THREE.Color('#6B9AD4') },
     horizonColor: { value: new THREE.Color('#F3DFC8') },
+    starIntensity: { value: 0.0 },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -99,20 +110,40 @@ function createSkyDome(): {
     fragmentShader: `
       uniform vec3 topColor;
       uniform vec3 horizonColor;
+      uniform float starIntensity;
       varying vec3 vWorldPos;
+
+      float hash31(vec3 p) {
+        p = fract(p * vec3(443.8975, 397.2973, 491.1871));
+        p += dot(p, p.yxz + 19.19);
+        return fract((p.x + p.y) * p.z);
+      }
+
       void main() {
-        float h = normalize(vWorldPos).y;
-        float t = pow(max(h, 0.0), 0.55);
-        gl_FragColor = vec4(mix(horizonColor, topColor, t), 1.0);
+        vec3 dir = normalize(vWorldPos);
+        float h = dir.y;
+        float t = pow(max(h, 0.0), 0.52);
+        vec3 col = mix(horizonColor, topColor, t);
+
+        if (starIntensity > 0.02 && h > 0.08) {
+          vec3 grid = floor(dir * 135.0);
+          float rnd = hash31(grid);
+          if (rnd > 0.992) {
+            float bright = smoothstep(0.992, 0.9995, rnd) * smoothstep(0.08, 0.35, h);
+            col += vec3(0.88, 0.93, 1.0) * bright * starIntensity * 1.15;
+          }
+        }
+        gl_FragColor = vec4(col, 1.0);
       }
     `,
   });
-  const mesh = new THREE.Mesh(new THREE.SphereGeometry(140, 24, 16), mat);
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(140, 28, 18), mat);
   return {
     mesh,
-    setColors: (topHex: string, horizonHex: string) => {
+    setColors: (topHex: string, horizonHex: string, starIntensity: number) => {
       uniforms.topColor.value.set(topHex);
       uniforms.horizonColor.value.set(horizonHex);
+      uniforms.starIntensity.value = starIntensity;
     },
   };
 }
@@ -146,6 +177,7 @@ export class HouseEngine {
   private interiorLedsEnabled = true;
   private rayReflectionsEnabled = true;
   private lightingPreset: LightingPresetId = 'morning';
+  private roomLighting: RoomLightingMap = createDefaultRoomLighting();
   private autoOpenDoors = false;
 
   // Smooth orbit camera transition target (cancelled on user drag)
@@ -162,6 +194,7 @@ export class HouseEngine {
   // First-person walkthrough physics state (blueprint feet)
   private playerBpX = 20.6;
   private playerBpZ = 26.8;
+  private playerFootYFt = 12.0;
   private playerYaw = -0.25;
   private playerPitch = -0.04;
   private walkVelX = 0;
@@ -180,13 +213,15 @@ export class HouseEngine {
   private pointerDownPos = { x: 0, y: 0 };
   private raycaster = new THREE.Raycaster();
 
-  // Vlogging POV Tour state
+  // Homeowner Walkthrough Tour state
   private activeTour: TourDefinition = getTourById('tour-full-building');
   private tourPlaying = false;
   private tourProgress = 0;
   private tourSpeed = 1.0;
   private tourCaption = '';
   private tourRoomName = '';
+  private tourSmoothLook = new THREE.Vector3();
+  private tourLastFloor: FloorId | null = null;
 
   // MediaRecorder video export
   private mediaRecorder: MediaRecorder | null = null;
@@ -436,25 +471,30 @@ export class HouseEngine {
     this.viewFloor = selection;
     if (selection !== 'all') {
       this.activeWalkFloor = selection;
-      // When isolating a single floor, smoothly collapse exploded stack and frame that floor
       if (this.cameraMode === 'orbit' || this.cameraMode === 'top') {
         const elevM = FLOOR_MAP[selection].elevationFt * F;
         this.camTransition.active = true;
-        this.camTransition.target.set(0, elevM + 1.2, 0);
+        this.camTransition.target.set(0, elevM + 0.6, 0);
         if (this.cameraMode === 'top') {
-          this.camTransition.pos.set(0.01, elevM + 19.5, 0.25);
+          this.camTransition.pos.set(0.01, elevM + 19.2, 0.35);
         } else {
           this.camTransition.pos.set(10.2, elevM + 9.6, 12.2);
         }
       } else if (this.cameraMode === 'walk') {
-        // Move walker safely to primary room spawn on newly selected floor
         const spawnRoom = FLOOR_MAP[selection].rooms[0];
         this.teleportToRoom(spawnRoom.id, 'walk');
       }
-    } else if (this.cameraMode === 'orbit') {
-      this.camTransition.active = true;
-      this.camTransition.pos.set(12.5, 11.2, 16.5);
-      this.camTransition.target.set(0, 4.6, 0.5);
+    } else {
+      if (this.cameraMode === 'top') {
+        this.cameraMode = 'orbit';
+        this.camera.fov = 48;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.cameraMode === 'orbit') {
+        this.camTransition.active = true;
+        this.camTransition.pos.set(12.5, 11.2, 16.5);
+        this.camTransition.target.set(0, 4.6, 0.5);
+      }
     }
     this.applyVisibilityAndCeilings();
     this.emitHudSnapshot(true);
@@ -462,10 +502,20 @@ export class HouseEngine {
 
   public setExplodedFactor(factor01: number): void {
     this.explodedTarget = THREE.MathUtils.clamp(factor01, 0, 1);
-    if (factor01 > 0.02 && this.viewFloor !== 'all') {
+    if (this.explodedTarget > 0.02) {
       this.viewFloor = 'all';
-      this.applyVisibilityAndCeilings();
+      if (this.cameraMode === 'top') {
+        this.cameraMode = 'orbit';
+        this.camera.fov = 48;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this.cameraMode === 'orbit') {
+        this.camTransition.active = true;
+        this.camTransition.pos.set(16.5, 16.0, 21.0);
+        this.camTransition.target.set(0, 8.2, 0.5);
+      }
     }
+    this.applyVisibilityAndCeilings();
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -474,6 +524,7 @@ export class HouseEngine {
 
     if (mode === 'walk') {
       this.tourPlaying = false;
+      this.camTransition.active = false;
       this.controls.enabled = false;
       this.explodedTarget = 0;
       this.camera.fov = 64;
@@ -481,30 +532,42 @@ export class HouseEngine {
       if (this.viewFloor !== 'all') {
         this.activeWalkFloor = this.viewFloor;
       }
-      // Spawn cleanly in an open room center facing away from walls
-      const room = getRoomAtPosition(this.activeWalkFloor, this.playerBpX, this.playerBpZ)
-        ?? FLOOR_MAP[this.activeWalkFloor].rooms[0];
+      const room = FLOOR_MAP[this.activeWalkFloor].rooms[0];
       this.playerBpX = room.spawnPoint.x;
       this.playerBpZ = room.spawnPoint.z;
+      this.playerFootYFt = getFloorElevationAt(this.activeWalkFloor, this.playerBpX, this.playerBpZ);
       this.playerYaw = room.spawnYaw;
       this.playerPitch = -0.04;
+      this.walkVelX = 0;
+      this.walkVelZ = 0;
+      this.camera.position.set(
+        bpToWorldX(this.playerBpX),
+        (this.playerFootYFt + 5.4) * F,
+        bpToWorldZ(this.playerBpZ),
+      );
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.set(this.playerPitch, this.playerYaw, 0);
     } else if (mode === 'tour') {
+      this.camTransition.active = false;
       this.controls.enabled = false;
       this.explodedTarget = 0;
-      this.camera.fov = 60;
+      this.tourLastFloor = null;
+      this.camera.fov = 58;
       this.camera.updateProjectionMatrix();
-      this.applyTourPoseNow();
+      this.applyTourPoseNow(true, 0.016);
     } else if (mode === 'top') {
       this.tourPlaying = false;
       this.controls.enabled = true;
+      this.explodedTarget = 0;
       this.camera.fov = 42;
       this.camera.updateProjectionMatrix();
       const targetFloor = this.viewFloor === 'all' ? this.activeWalkFloor : this.viewFloor;
       this.viewFloor = targetFloor;
+      this.activeWalkFloor = targetFloor;
       const elevM = FLOOR_MAP[targetFloor].elevationFt * F;
       this.camTransition.active = true;
       this.camTransition.target.set(0, elevM + 0.5, 0);
-      this.camTransition.pos.set(0.01, elevM + 19.5, 0.25);
+      this.camTransition.pos.set(0.01, elevM + 19.2, 0.35);
     } else {
       // Orbit
       this.tourPlaying = false;
@@ -533,6 +596,7 @@ export class HouseEngine {
     this.activeWalkFloor = room.floor;
     this.playerBpX = room.spawnPoint.x;
     this.playerBpZ = room.spawnPoint.z;
+    this.playerFootYFt = getFloorElevationAt(room.floor, this.playerBpX, this.playerBpZ);
     this.playerYaw = room.spawnYaw;
     this.playerPitch = -0.05;
 
@@ -570,14 +634,15 @@ export class HouseEngine {
     this.cameraMode = 'tour';
     this.controls.enabled = false;
     this.explodedTarget = 0;
-    this.camera.fov = 60;
+    this.tourLastFloor = null;
+    this.camera.fov = 58;
     this.camera.updateProjectionMatrix();
 
     if (this.activeTour.floor !== 'all') {
       this.activeWalkFloor = this.activeTour.floor;
     }
     this.applyVisibilityAndCeilings();
-    this.applyTourPoseNow();
+    this.applyTourPoseNow(true, 0.016);
     this.emitHudSnapshot(true);
   }
 
@@ -589,6 +654,8 @@ export class HouseEngine {
     this.tourPlaying = playing;
     if (playing && this.tourProgress >= 0.995) {
       this.tourProgress = 0;
+      this.tourLastFloor = null;
+      this.applyTourPoseNow(true, 0.016);
     }
     this.emitHudSnapshot(true);
   }
@@ -599,9 +666,11 @@ export class HouseEngine {
       this.cameraMode = 'tour';
       this.controls.enabled = false;
       this.explodedTarget = 0;
+      this.camera.fov = 58;
+      this.camera.updateProjectionMatrix();
       this.applyVisibilityAndCeilings();
     }
-    this.applyTourPoseNow();
+    this.applyTourPoseNow(true, 0.016);
     this.emitHudSnapshot(true);
   }
 
@@ -629,7 +698,8 @@ export class HouseEngine {
     this.hemiLight.groundColor.set(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
 
-    this.skyDome.setColors(p.skyTop, p.skyHorizon);
+    this.scene.environmentIntensity = p.envIntensity;
+    this.skyDome.setColors(p.skyTop, p.skyHorizon, p.starIntensity);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.set(p.fogColor);
     }
@@ -640,6 +710,16 @@ export class HouseEngine {
 
   public setInteriorLeds(enabled: boolean): void {
     this.interiorLedsEnabled = enabled;
+    this.updateInteriorLightingLevels();
+  }
+
+  public setRoomLighting(roomId: string, patch: Partial<RoomLightState>): void {
+    this.roomLighting = updateRoomDimmer(this.roomLighting, roomId, patch);
+    this.updateInteriorLightingLevels();
+  }
+
+  public setRoomLightingMap(nextMap: RoomLightingMap): void {
+    this.roomLighting = { ...nextMap };
     this.updateInteriorLightingLevels();
   }
 
@@ -665,14 +745,39 @@ export class HouseEngine {
 
   private updateInteriorLightingLevels(): void {
     const p = LIGHTING_PRESETS[this.lightingPreset];
-    const mult = this.interiorLedsEnabled ? p.interiorLedBoost : 0.12;
-    this.mats.setLedBoost(this.interiorLedsEnabled ? p.interiorLedBoost : 0.1);
-    for (const light of this.house.interiorLights) {
-      light.intensity = 5.2 * mult;
+    const mult = this.interiorLedsEnabled ? p.interiorLedBoost : 0.08;
+    // Update shared furniture LED accents (headboard backlights, kitchen under-cabinet, TV halo, pooja jaali)
+    this.mats.setLedBoost(this.interiorLedsEnabled ? p.interiorLedBoost : 0.06);
+
+    // Update each individual room's LED cove strip dimmer, recessed downlight dimmer, and real-time PointLight!
+    for (const [roomId, ctrl] of Object.entries(this.house.roomLights)) {
+      const state = this.roomLighting[roomId] ?? { ledStrip: 0.85, recessed: 0.78 };
+      const out = computeRoomLightOutput(
+        state,
+        this.lightingPreset,
+        this.interiorLedsEnabled,
+        ctrl.areaSqFt,
+      );
+      ctrl.ledStripMat.emissiveIntensity = out.stripEmissive;
+      ctrl.recessedBulbMat.emissiveIntensity = out.recessedEmissive;
+      ctrl.pointLight.intensity = out.pointLightIntensity;
+      ctrl.pointLight.color.set(out.lightColorHex);
     }
+
     for (const rect of this.house.rectLights) {
       rect.intensity = 1.9 * mult;
     }
+
+    // Update Night Mode & Dusk architectural exterior facade lights (sconces, slab-edge LEDs, wall washers)
+    const extBoost = p.exteriorNightBoost;
+    this.house.exteriorNightLedMat.emissiveIntensity = extBoost > 0.1 ? 0.35 + extBoost * 1.55 : 0.08;
+    const isNightExteriorVisible = extBoost > 0.25;
+    this.house.exteriorNightLights.forEach((extLight, idx) => {
+      // On software WebGL, keep 2 balanced facade wash lights instead of all 4 for silky framerates
+      const allowOnDevice = !this.isSoftwareGl || idx % 2 === 0;
+      extLight.visible = isNightExteriorVisible && allowOnDevice;
+      extLight.intensity = extBoost * 3.4;
+    });
   }
 
   private updateReflectionProbe(): void {
@@ -687,30 +792,60 @@ export class HouseEngine {
 
   private applyVisibilityAndCeilings(): void {
     const isInsideView = this.cameraMode === 'walk' || this.cameraMode === 'tour';
+    const isTopPlan = this.cameraMode === 'top';
+    const isExploded = !isInsideView && this.explodedTarget > 0.02;
 
     for (const floor of FLOORS) {
       const fg = this.house.floorGroups[floor.id];
       const cg = this.house.ceilingGroups[floor.id];
+      const lg = this.house.lightGroups[floor.id];
 
       if (isInsideView) {
-        // Show all floors structurally for authentic interior & exterior views through windows
         fg.visible = true;
         cg.visible = true;
-      } else if (this.viewFloor === 'all') {
+        lg.visible = floor.id === this.activeWalkFloor;
+      } else if (this.viewFloor === 'all' && !isTopPlan) {
         fg.visible = true;
-        // Hide ceilings slightly only if user explicitly toggles cutaway off, otherwise full realistic exterior
-        cg.visible = this.showCeilingsOverride;
+        // Hide ceiling/rooftop slabs during Explode Stack so each separated floor opens up cleanly!
+        cg.visible = !isExploded && this.showCeilingsOverride;
+        lg.visible = true;
       } else {
-        // Segregated single-floor cutaway mode: show ONLY the selected floor with ceiling open for dollhouse clarity
-        const isSelected = floor.id === this.viewFloor;
+        // Segregated single-floor cutaway / Plan 3D mode: show ONLY the selected floor with ceiling removed
+        const target = this.viewFloor === 'all' ? this.activeWalkFloor : this.viewFloor;
+        const isSelected = floor.id === target;
         fg.visible = isSelected;
-        cg.visible = floor.id === 'terrace' ? false : false;
+        cg.visible = false;
+        lg.visible = isSelected;
       }
     }
 
-    // Keep exterior context subtle when inspecting an isolated upper floor
+    // Turn off ground exterior context & upper exterior facade design cleanly during Explode Stack mode!
     this.house.exteriorGroup.visible =
-      isInsideView || this.viewFloor === 'all' || this.viewFloor === 'ground';
+      !isExploded && (isInsideView || this.viewFloor === 'all' || this.viewFloor === 'ground');
+    this.house.upperFacadeGroup.visible = !isExploded && (isInsideView || this.viewFloor === 'all');
+
+    // Smart active-light budget: keep GPU rich (<= 10 PointLights) and software WebGL snappy (<= 4 PointLights)
+    let activeSwCount = 0;
+    for (const ctrl of Object.values(this.house.roomLights)) {
+      let want = false;
+      if (isInsideView) {
+        want = ctrl.floor === this.activeWalkFloor;
+      } else if (this.viewFloor === 'all' && !isTopPlan) {
+        want = ctrl.isWindowShowcase;
+      } else {
+        const target = this.viewFloor === 'all' ? this.activeWalkFloor : this.viewFloor;
+        want = ctrl.floor === target;
+      }
+      if (want && this.isSoftwareGl) {
+        if (ctrl.isWindowShowcase || activeSwCount < 4) {
+          want = activeSwCount < 4;
+          if (want) activeSwCount++;
+        } else {
+          want = false;
+        }
+      }
+      ctrl.pointLight.visible = want;
+    }
   }
 
   /** Record the live WebGL walkthrough / Vlogging POV into a real downloadable .webm video */
@@ -765,31 +900,58 @@ export class HouseEngine {
     this.emitHudSnapshot(true);
   }
 
-  private applyTourPoseNow(): void {
+  private applyTourPoseNow(immediate = false, dt = 0.016): void {
     const pose = evaluateTourAt(this.activeTour, this.tourProgress);
+    const floorChanged = this.tourLastFloor !== pose.floor;
     this.activeWalkFloor = pose.floor;
     this.playerBpX = pose.x;
     this.playerBpZ = pose.z;
     this.tourCaption = pose.caption;
     this.tourRoomName = pose.roomName;
 
-    // Auto-open doors smoothly along the Vlogging POV tour path so camera never clips a closed door!
+    if (floorChanged) {
+      this.tourLastFloor = pose.floor;
+      this.applyVisibilityAndCeilings();
+    }
+
+    // Generously pre-open doors well ahead along the Homeowner Walkthrough path (including top-of-stairs arrival doors!)
+    const footYFt = pose.eyeYFt - 5.4;
     for (const dc of this.house.doorControllers) {
-      if (dc.spec.floor !== pose.floor) continue;
+      const doorFloorElev = FLOOR_MAP[dc.spec.floor].elevationFt;
+      if (dc.spec.floor !== pose.floor && Math.abs(doorFloorElev - footYFt) > 4.2) continue;
       const dist = Math.hypot(pose.x - dc.spec.hingeX, pose.z - dc.spec.hingeZ);
       const lookDist = Math.hypot(pose.lookX - dc.spec.hingeX, pose.lookZ - dc.spec.hingeZ);
-      if (dist < 6.5 || lookDist < 4.5) {
+      if (dist < 9.5 || lookDist < 6.5) {
         dc.targetOpen = 1;
+        // On direct scrub or chapter jump, open nearby doors right away so lens never sees a closed door
+        if (immediate && dist < 5.0) {
+          dc.currentOpen = 1;
+          for (const p of dc.pivots) {
+            p.pivot.rotation.y = p.closedRotY + p.swingDelta;
+          }
+        }
       }
     }
 
     const wx = bpToWorldX(pose.x);
     const wy = pose.eyeYFt * F;
     const wz = bpToWorldZ(pose.z);
-    this.camera.position.set(wx, wy, wz);
 
     _vecA.set(bpToWorldX(pose.lookX), pose.lookYFt * F, bpToWorldZ(pose.lookZ));
-    this.camera.lookAt(_vecA);
+
+    if (immediate || pose.isFloorCut) {
+      this.camera.position.set(wx, wy, wz);
+      this.tourSmoothLook.copy(_vecA);
+    } else {
+      // Calm, grounded human head-turn damping (smooth & natural across rooms AND continuous stair climbs!)
+      this.camera.position.set(wx, wy, wz);
+      const lookLambda = 5.5;
+      this.tourSmoothLook.x = THREE.MathUtils.damp(this.tourSmoothLook.x, _vecA.x, lookLambda, dt);
+      this.tourSmoothLook.y = THREE.MathUtils.damp(this.tourSmoothLook.y, _vecA.y, lookLambda, dt);
+      this.tourSmoothLook.z = THREE.MathUtils.damp(this.tourSmoothLook.z, _vecA.z, lookLambda, dt);
+    }
+
+    this.camera.lookAt(this.tourSmoothLook);
     this.playerYaw = Math.atan2(-(pose.lookX - pose.x), -(pose.lookZ - pose.z));
   }
 
@@ -839,10 +1001,20 @@ export class HouseEngine {
       }
     }
 
+    // Check current stair state so collider floor matches stair ascent/descent cleanly
+    const preStair = resolveContinuousStairElevation(
+      this.activeWalkFloor,
+      this.playerBpX,
+      this.playerBpZ,
+      this.playerFootYFt,
+    );
+    const colliderFloor: FloorId =
+      preStair.onStairs && preStair.stairOwnerFloor ? preStair.stairOwnerFloor : this.activeWalkFloor;
+
     // Build live door open map for solid closed-door collision physics
     const doorOpenMap: Record<string, number> = {};
     for (const d of this.house.doorControllers) {
-      if (d.spec.floor === this.activeWalkFloor) {
+      if (d.spec.floor === colliderFloor) {
         doorOpenMap[d.spec.id] = d.currentOpen;
       }
     }
@@ -852,7 +1024,7 @@ export class HouseEngine {
       this.playerBpZ,
       this.walkVelX * dt,
       this.walkVelZ * dt,
-      this.activeWalkFloor,
+      colliderFloor,
       doorOpenMap,
     );
 
@@ -871,22 +1043,36 @@ export class HouseEngine {
       }
     }
 
+    // Continuous multi-floor stair climbing: smoothly lifts eye elevation & transitions floor seamlessly!
+    const stairState = resolveContinuousStairElevation(
+      this.activeWalkFloor,
+      this.playerBpX,
+      this.playerBpZ,
+      this.playerFootYFt,
+    );
+    this.playerFootYFt = stairState.elevationFt;
+
+    if (stairState.floorId !== this.activeWalkFloor) {
+      this.activeWalkFloor = stairState.floorId;
+      this.applyVisibilityAndCeilings();
+      this.emitHudSnapshot(true);
+    }
+
     // Realistic human walking head-bob proportional to actual ground speed
     const actualSpeed = dt > 0.001 ? movedDist / dt : 0;
     if (actualSpeed > 0.6) {
-      this.walkBobPhase += dt * actualSpeed * 1.45;
+      this.walkBobPhase += dt * actualSpeed * (stairState.onStairs ? 1.85 : 1.45);
     } else {
       this.walkBobPhase = THREE.MathUtils.damp(this.walkBobPhase, 0, 6, dt);
     }
-    const bobFt = actualSpeed > 0.6 ? Math.sin(this.walkBobPhase) * 0.11 : 0;
+    const bobFt = actualSpeed > 0.6 ? Math.sin(this.walkBobPhase) * (stairState.onStairs ? 0.075 : 0.11) : 0;
 
-    // Position first-person camera at realistic eye height (5.4 ft above floor/step elevation)
-    const floorYFt = getFloorElevationAt(this.activeWalkFloor, this.playerBpX, this.playerBpZ);
-    const targetCamY = (floorYFt + 5.4 + bobFt) * F;
+    // Position first-person camera at realistic eye height (5.4 ft above floor/stair surface)
+    const targetCamY = (this.playerFootYFt + 5.4 + bobFt) * F;
 
     this.camera.position.x = bpToWorldX(this.playerBpX);
     this.camera.position.z = bpToWorldZ(this.playerBpZ);
-    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 14, dt);
+    this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, targetCamY, 12, dt);
 
     // Compute clean look target from yaw & pitch (zero gimbal lock)
     const cosP = Math.cos(this.playerPitch);
@@ -945,7 +1131,9 @@ export class HouseEngine {
 
     this.callbacks.onHudUpdate({
       cameraMode: this.cameraMode,
+      viewFloor: this.viewFloor,
       activeFloor: floorId,
+      currentRoomId: room?.id ?? FLOOR_MAP[floorId].rooms[0].id,
       currentRoomName: this.cameraMode === 'tour' && this.tourRoomName ? this.tourRoomName : (room?.name ?? FLOOR_MAP[floorId].name),
       currentRoomDims: room?.dimensionsLabel ?? "32' × 38' Plot",
       playerBpX: this.playerBpX,
@@ -999,7 +1187,7 @@ export class HouseEngine {
     const now = performance.now();
     const rawDt = Math.max(0.001, (now - this.lastTickTime) / 1000);
     const dt = Math.min(0.08, rawDt);
-    const tourDt = Math.min(0.28, rawDt);
+    const tourDt = Math.min(0.55, rawDt);
     this.lastTickTime = now;
 
     this.updateDoorsAndExploded(dt);
@@ -1016,7 +1204,7 @@ export class HouseEngine {
             this.stopRecording();
           }
         }
-        this.applyTourPoseNow();
+        this.applyTourPoseNow(false, tourDt);
       }
     } else {
       // Smooth orbit/top camera transitions
@@ -1077,6 +1265,11 @@ export class HouseEngine {
 
     this.controls.dispose();
     this.mats.dispose();
+    this.house.exteriorNightLedMat.dispose();
+    for (const ctrl of Object.values(this.house.roomLights)) {
+      ctrl.ledStripMat.dispose();
+      ctrl.recessedBulbMat.dispose();
+    }
     this.pmremEnvTex.dispose();
     this.cubeRenderTarget?.dispose();
 

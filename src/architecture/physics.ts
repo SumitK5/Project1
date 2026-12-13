@@ -214,6 +214,62 @@ export function resolveWalkMovement(
   return { x, z, collidedWall, blockedDoorId };
 }
 
+export interface StairLandingSpec {
+  id: string;
+  floor: FloorId;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  yFt: number;
+}
+
+/** Exact structural mid-landings connecting every stair flight across all levels */
+export const STAIR_LANDINGS: StairLandingSpec[] = [
+  // Ground -> First exterior dog-leg West mid-landing
+  { id: 'gf-stair-mid', floor: 'ground', x1: 2.6, z1: 30.0, x2: 5.7, z2: 37.4, yFt: 6.1 },
+  // First -> Second internal U-staircase corner landings
+  { id: 'ff-ustair-land1', floor: 'first', x1: 16.2, z1: 5.8, x2: 20.0, z2: 9.3, yFt: 15.5 },
+  { id: 'ff-ustair-land2', floor: 'first', x1: 25.6, z1: 5.8, x2: 29.4, z2: 9.3, yFt: 19.0 },
+  // Second -> Terrace internal U-staircase corner landings
+  { id: 'sf-ustair-land1', floor: 'second', x1: 16.2, z1: 5.8, x2: 20.0, z2: 9.3, yFt: 26.0 },
+  { id: 'sf-ustair-land2', floor: 'second', x1: 25.6, z1: 5.8, x2: 29.4, z2: 9.3, yFt: 29.5 },
+];
+
+const FLOOR_ORDER: FloorId[] = ['ground', 'first', 'second', 'terrace'];
+
+/** Evaluates stair surface elevation (world feet) on a given flight at (bx, bz), or null if outside footprint */
+function sampleFlightElevation(
+  flight: {
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+    yStart: number;
+    yEnd: number;
+    direction: 'x+' | 'x-' | 'z+' | 'z-';
+  },
+  bx: number,
+  bz: number,
+  pad = 0.35,
+): number | null {
+  if (bx < flight.x1 - pad || bx > flight.x2 + pad || bz < flight.z1 - pad || bz > flight.z2 + pad) {
+    return null;
+  }
+  let t = 0;
+  if (flight.direction === 'x+') {
+    t = (bx - flight.x1) / Math.max(0.01, flight.x2 - flight.x1);
+  } else if (flight.direction === 'x-') {
+    t = (flight.x2 - bx) / Math.max(0.01, flight.x2 - flight.x1);
+  } else if (flight.direction === 'z+') {
+    t = (bz - flight.z1) / Math.max(0.01, flight.z2 - flight.z1);
+  } else {
+    t = (flight.z2 - bz) / Math.max(0.01, flight.z2 - flight.z1);
+  }
+  const clamped = Math.max(0, Math.min(1, t));
+  return flight.yStart + clamped * (flight.yEnd - flight.yStart);
+}
+
 /**
  * Computes exact standing floor surface elevation (in feet) at blueprint (bx, bz),
  * handling Ground Floor Parking/Otta step transitions cleanly.
@@ -222,8 +278,11 @@ export function getFloorElevationAt(floorId: FloorId, bx: number, bz: number): n
   const base = FLOOR_MAP[floorId].elevationFt;
   if (floorId !== 'ground') return base;
 
-  // Ground floor outside plot / parking / front road sits at 0.2 ft; interior plinth is 1.5 ft
+  // Ground floor outside plot / parking / front road / exterior stair base sits at 0.2 ft
   if (bz > 20.0 && bx >= 15.8) {
+    return 0.2;
+  }
+  if (bz >= 29.8 && bx <= 16.0) {
     return 0.2;
   }
   if (bz > 37.8 || bx < 2.0 || bx > 30.0 || bz < 0.0) {
@@ -235,6 +294,86 @@ export function getFloorElevationAt(floorId: FloorId, bx: number, bz: number): n
     return 0.2 + t * 1.3;
   }
   return base;
+}
+
+/**
+ * Continuous multi-floor stair-climbing solver!
+ * Checks stair flights & mid-landings connected to the player's current elevation so
+ * walking onto any staircase smoothly lifts you step-by-step and seamlessly promotes
+ * (or demotes) activeFloor into the next level without teleporting or snagging!
+ */
+export function resolveContinuousStairElevation(
+  floorId: FloorId,
+  bx: number,
+  bz: number,
+  currentFootYFt: number,
+): {
+  floorId: FloorId;
+  elevationFt: number;
+  onStairs: boolean;
+  stairOwnerFloor: FloorId | null;
+} {
+  const idx = FLOOR_ORDER.indexOf(floorId);
+  // Check staircases owned by current floor (going UP) and floor below (going DOWN)
+  const candidateFloors: FloorId[] = [floorId];
+  if (idx > 0) candidateFloors.push(FLOOR_ORDER[idx - 1]);
+
+  let bestSurface: { yFt: number; owner: FloorId; diff: number } | null = null;
+
+  for (const owner of candidateFloors) {
+    for (const flight of FLOOR_MAP[owner].stairs) {
+      const yFt = sampleFlightElevation(flight, bx, bz, 0.4);
+      if (yFt === null) continue;
+      const diff = Math.abs(yFt - currentFootYFt);
+      // Must be within realistic vertical step reach (<= 2.9 ft) so walking UNDER stairs never snaps upward!
+      if (diff <= 2.9 && (!bestSurface || diff < bestSurface.diff)) {
+        bestSurface = { yFt, owner, diff };
+      }
+    }
+    for (const land of STAIR_LANDINGS) {
+      if (land.floor !== owner) continue;
+      if (bx >= land.x1 - 0.35 && bx <= land.x2 + 0.35 && bz >= land.z1 - 0.35 && bz <= land.z2 + 0.35) {
+        const diff = Math.abs(land.yFt - currentFootYFt);
+        if (diff <= 2.9 && (!bestSurface || diff < bestSurface.diff)) {
+          bestSurface = { yFt: land.yFt, owner, diff };
+        }
+      }
+    }
+  }
+
+  if (bestSurface) {
+    const ownerIdx = FLOOR_ORDER.indexOf(bestSurface.owner);
+    const upperFloor = FLOOR_ORDER[Math.min(FLOOR_ORDER.length - 1, ownerIdx + 1)];
+    const lowerElev = bestSurface.owner === 'ground' ? 0.2 : FLOOR_MAP[bestSurface.owner].elevationFt;
+    const upperElev = FLOOR_MAP[upperFloor].elevationFt;
+    const midElev = (lowerElev + upperElev) * 0.5;
+
+    // Promote to upper floor once past the upper half of the staircase; demote cleanly when descending
+    let nextFloor: FloorId = floorId;
+    if (bestSurface.yFt >= upperElev - 1.15) {
+      nextFloor = upperFloor;
+    } else if (bestSurface.yFt <= lowerElev + 1.15) {
+      nextFloor = bestSurface.owner;
+    } else if (bestSurface.yFt > midElev + 0.4) {
+      nextFloor = upperFloor;
+    } else if (bestSurface.yFt < midElev - 0.4) {
+      nextFloor = bestSurface.owner;
+    }
+
+    return {
+      floorId: nextFloor,
+      elevationFt: bestSurface.yFt,
+      onStairs: true,
+      stairOwnerFloor: bestSurface.owner,
+    };
+  }
+
+  return {
+    floorId,
+    elevationFt: getFloorElevationAt(floorId, bx, bz),
+    onStairs: false,
+    stairOwnerFloor: null,
+  };
 }
 
 /**

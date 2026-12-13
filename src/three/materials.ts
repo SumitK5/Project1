@@ -34,6 +34,12 @@ export interface ArchitecturalMaterialSet {
   ledWarm: THREE.MeshStandardMaterial;
   ledCoolAccent: THREE.MeshStandardMaterial;
   tvScreen: THREE.MeshPhysicalMaterial;
+  carWindow: THREE.MeshPhysicalMaterial;
+  wallArtA: THREE.MeshStandardMaterial;
+  wallArtB: THREE.MeshStandardMaterial;
+  rugWoven: THREE.MeshStandardMaterial;
+  curtainSheer: THREE.MeshStandardMaterial;
+  smokedGlass: THREE.MeshPhysicalMaterial;
   foliage: THREE.MeshStandardMaterial;
   foliageDark: THREE.MeshStandardMaterial;
   treeBark: THREE.MeshStandardMaterial;
@@ -303,6 +309,193 @@ function createFabricBump(maxAniso: number): THREE.CanvasTexture {
   return finishTexture(c, false, 6, 6, maxAniso);
 }
 
+/** Procedural 4K OLED Gallery Art Screen (warm Sahyadri golden-hour landscape in gallery frame) */
+function createOledGalleryTexture(maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 288);
+  // Warm golden-hour twilight sky gradient
+  const sky = ctx.createLinearGradient(0, 0, 0, 210);
+  sky.addColorStop(0, '#1D293B');
+  sky.addColorStop(0.38, '#4F5A6E');
+  sky.addColorStop(0.7, '#C98A5B');
+  sky.addColorStop(1, '#F2C585');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 512, 288);
+
+  // Soft radiant low sun behind distant hills
+  const sun = ctx.createRadialGradient(310, 148, 8, 310, 148, 120);
+  sun.addColorStop(0, 'rgba(255, 245, 218, 0.95)');
+  sun.addColorStop(0.32, 'rgba(248, 198, 126, 0.55)');
+  sun.addColorStop(1, 'rgba(248, 198, 126, 0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(0, 0, 512, 288);
+
+  // Layered misty Sahyadri mountain ridges
+  const drawRidge = (yBase: number, amp: number, freq: number, phase: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, 288);
+    for (let x = 0; x <= 512; x += 12) {
+      const y =
+        yBase -
+        Math.sin(x * freq + phase) * amp -
+        Math.cos(x * freq * 2.1 - phase) * (amp * 0.42);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(512, 288);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawRidge(178, 22, 0.012, 0.4, '#5B5057');
+  drawRidge(206, 18, 0.016, 2.2, '#36333D');
+  drawRidge(236, 14, 0.02, 4.1, '#1E2028');
+
+  // Calm reflective foreground lake with golden sun shimmer
+  const water = ctx.createLinearGradient(0, 228, 0, 288);
+  water.addColorStop(0, '#2B303E');
+  water.addColorStop(1, '#151822');
+  ctx.fillStyle = water;
+  ctx.fillRect(0, 232, 512, 56);
+  for (let i = 0; i < 16; i++) {
+    const wy = 236 + i * 3;
+    const w = 66 - i * 2.6;
+    ctx.fillStyle = `rgba(255, 214, 148, ${0.42 - i * 0.02})`;
+    ctx.fillRect(310 - w / 2 + Math.sin(i * 1.7) * 5, wy, Math.max(8, w), 1.6);
+  }
+
+  // Subtle architectural gallery-mode matte border
+  ctx.strokeStyle = 'rgba(255, 245, 228, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(10, 10, 492, 268);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAniso;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Procedural minimalist gallery wall art (warm architectural arches & gold leaf accents) */
+function createWallArtTexture(variant: 'arch' | 'horizon', maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#EFE9DF';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Textured plaster brushwork wash
+  for (let i = 0; i < 28; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(218, 206, 188, 0.25)' : 'rgba(255, 252, 246, 0.22)';
+    ctx.fillRect((i * 47) % 420, (i * 83) % 440, 110, 80);
+  }
+
+  if (variant === 'arch') {
+    // Terracotta & warm sand minimalist architectural arch composition
+    ctx.fillStyle = '#C78A64';
+    ctx.beginPath();
+    ctx.arc(220, 270, 130, Math.PI, 0);
+    ctx.lineTo(350, 440);
+    ctx.lineTo(90, 440);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#8F5B3C';
+    ctx.beginPath();
+    ctx.arc(320, 310, 92, Math.PI, 0);
+    ctx.lineTo(412, 440);
+    ctx.lineTo(228, 440);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brushed gold leaf sun disc & crisp architectural line
+    ctx.fillStyle = '#D9B16C';
+    ctx.beginPath();
+    ctx.arc(338, 146, 46, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#332A24';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(76, 440);
+    ctx.lineTo(436, 440);
+    ctx.stroke();
+  } else {
+    // Warm modern organic horizon & ochre waves
+    ctx.fillStyle = '#D7C4AB';
+    ctx.fillRect(46, 64, 420, 384);
+
+    ctx.fillStyle = '#B87B55';
+    ctx.beginPath();
+    ctx.moveTo(46, 300);
+    ctx.bezierCurveTo(180, 210, 320, 360, 466, 250);
+    ctx.lineTo(466, 448);
+    ctx.lineTo(46, 448);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#4B3C33';
+    ctx.beginPath();
+    ctx.moveTo(46, 368);
+    ctx.bezierCurveTo(210, 310, 310, 420, 466, 338);
+    ctx.lineTo(466, 448);
+    ctx.lineTo(46, 448);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#DFBA74';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(256, 200, 74, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAniso;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Procedural hand-tufted warm neutral Berber geometric designer area rug */
+function createWovenRugTexture(maxAniso: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(512, 512);
+  ctx.fillStyle = '#DDD5C8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle woven fiber horizontal striations
+  for (let y = 0; y < 512; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(130, 118, 102, 0.14)' : 'rgba(255, 250, 242, 0.16)';
+    ctx.fillRect(0, y, 512, 2);
+  }
+
+  // Minimalist inset border frame
+  ctx.strokeStyle = 'rgba(110, 94, 78, 0.36)';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(28, 28, 456, 456);
+  ctx.strokeStyle = 'rgba(182, 146, 98, 0.42)';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(46, 46, 420, 420);
+
+  // Modern architectural diamond lattice lines
+  ctx.strokeStyle = 'rgba(98, 84, 70, 0.24)';
+  ctx.lineWidth = 3;
+  const step = 104;
+  for (let x = 76; x < 440; x += step) {
+    for (let y = 76; y < 440; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(x + step / 2, y);
+      ctx.lineTo(x + step, y + step / 2);
+      ctx.lineTo(x + step / 2, y + step);
+      ctx.lineTo(x, y + step / 2);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = maxAniso;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createArchitecturalMaterials(
   renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean,
@@ -322,6 +515,10 @@ export function createArchitecturalMaterials(
   const parkingTex = createPaverTextures('#CFCAC2', '#9D978D', 4, maxAniso);
   const bathTex = createPaverTextures('#DFDBD3', '#B8B2A7', 3, maxAniso);
   const terraceTex = createPaverTextures('#D8CFC2', '#AEA394', 4, maxAniso);
+  const oledArtTex = createOledGalleryTexture(maxAniso);
+  const wallArtATex = createWallArtTexture('arch', maxAniso);
+  const wallArtBTex = createWallArtTexture('horizon', maxAniso);
+  const rugWovenTex = createWovenRugTexture(maxAniso);
 
   disposableTextures.push(
     plasterBump,
@@ -338,6 +535,10 @@ export function createArchitecturalMaterials(
     bathTex.bump,
     terraceTex.map,
     terraceTex.bump,
+    oledArtTex,
+    wallArtATex,
+    wallArtBTex,
+    rugWovenTex,
   );
 
   const track = <T extends THREE.Material>(m: T): T => {
@@ -657,14 +858,88 @@ export function createArchitecturalMaterials(
     }),
   );
 
+  // 4K OLED Gallery Art display with rich warm ambient artwork (alive in Day & Night modes)
   const tvScreen = track(
     new THREE.MeshPhysicalMaterial({
-      color: '#12151C',
+      color: '#FFFFFF',
+      map: oledArtTex,
+      emissive: new THREE.Color('#FFFFFF'),
+      emissiveMap: oledArtTex,
+      emissiveIntensity: 0.72,
       roughness: 0.08,
-      metalness: 0.2,
+      metalness: 0.12,
       clearcoat: 1.0,
-      emissive: new THREE.Color('#1B2230'),
-      emissiveIntensity: 0.35,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 0.9,
+    }),
+  );
+
+  const carWindow = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#151B24',
+      roughness: 0.06,
+      metalness: 0.25,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.4,
+    }),
+  );
+
+  const wallArtA = track(
+    new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      map: wallArtATex,
+      bumpMap: plasterBump,
+      bumpScale: 0.01,
+      roughness: 0.72,
+      metalness: 0.04,
+    }),
+  );
+
+  const wallArtB = track(
+    new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      map: wallArtBTex,
+      bumpMap: plasterBump,
+      bumpScale: 0.01,
+      roughness: 0.72,
+      metalness: 0.04,
+    }),
+  );
+
+  const rugWoven = track(
+    new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      map: rugWovenTex,
+      bumpMap: fabricBump,
+      bumpScale: 0.018,
+      roughness: 0.94,
+      metalness: 0.0,
+    }),
+  );
+
+  const curtainSheer = track(
+    new THREE.MeshStandardMaterial({
+      color: '#FBF8F2',
+      bumpMap: fabricBump,
+      bumpScale: 0.008,
+      roughness: 0.88,
+      metalness: 0.0,
+      transparent: true,
+      opacity: 0.74,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const smokedGlass = track(
+    new THREE.MeshPhysicalMaterial({
+      color: '#3D352E',
+      roughness: 0.08,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.72,
+      clearcoat: 1.0,
+      envMapIntensity: 1.25,
     }),
   );
 
@@ -823,6 +1098,12 @@ export function createArchitecturalMaterials(
     ledWarm,
     ledCoolAccent,
     tvScreen,
+    carWindow,
+    wallArtA,
+    wallArtB,
+    rugWoven,
+    curtainSheer,
+    smokedGlass,
     foliage,
     foliageDark,
     treeBark,

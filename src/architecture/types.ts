@@ -1,8 +1,15 @@
 export type FloorId = 'ground' | 'first' | 'second' | 'terrace';
 export type ViewFloorSelection = 'all' | FloorId;
 export type CameraMode = 'orbit' | 'walk' | 'tour' | 'top';
-export type LightingPresetId = 'morning' | 'midday' | 'golden' | 'evening';
+export type LightingPresetId = 'morning' | 'midday' | 'golden' | 'evening' | 'night';
 export type FinishPaletteId = 'alabaster-teak' | 'travertine-walnut' | 'greige-oak' | 'charcoal-brass';
+
+export interface RoomLightState {
+  /** Perimeter LED cove & accent strip dimmer (0..1) */
+  ledStrip: number;
+  /** Recessed ceiling downlight dimmer (0..1) */
+  recessed: number;
+}
 
 export interface Vec2Ft {
   x: number; // Blueprint X in feet: 0 (South/Left) -> 32 (North/Right)
@@ -123,7 +130,11 @@ export interface TourKeyframe {
   floor: FloorId;
   x: number; // blueprint feet
   z: number; // blueprint feet
-  eyeOffsetFt?: number; // default 5.4 ft (human vlog POV)
+  /** Optional explicit foot elevation in world feet (used for continuous stair-climbing flights & landings) */
+  footYFt?: number;
+  /** Marks a continuous stair-climbing waypoint so floor promotion glides smoothly without a teleport cut */
+  isStairClimb?: boolean;
+  eyeOffsetFt?: number; // default 5.4 ft (human eye level)
   lookX: number;
   lookZ: number;
   lookYOffsetFt?: number;
@@ -156,7 +167,10 @@ export interface LightingPreset {
   skyHorizon: string;
   fogColor: string;
   exposure: number;
+  envIntensity: number;
   interiorLedBoost: number;
+  exteriorNightBoost: number;
+  starIntensity: number;
 }
 
 export interface FinishPalette {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -6,6 +6,8 @@ import {
   DoorOpen,
   Film,
   Layers,
+  Lightbulb,
+  Moon,
   Palette,
   Pause,
   Play,
@@ -16,12 +18,16 @@ import {
 import {
   FINISH_PALETTES,
   FLOORS,
+  FLOOR_MAP,
   LIGHTING_PRESETS,
 } from '../architecture/blueprints';
-import { TOURS } from '../architecture/tours';
+import { RoomLightingMap, RoomLightingSceneId } from '../architecture/lighting';
+import { getTourChapters, TOURS } from '../architecture/tours';
 import {
   FinishPaletteId,
+  FloorId,
   LightingPresetId,
+  RoomLightState,
   ViewFloorSelection,
 } from '../architecture/types';
 
@@ -33,6 +39,8 @@ interface ControlDockProps {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   viewFloor: ViewFloorSelection;
+  activeFloor: FloorId;
+  currentRoomId: string;
   onSelectFloor: (sel: ViewFloorSelection) => void;
   exploded: number;
   onExplodedChange: (v: number) => void;
@@ -56,6 +64,9 @@ interface ControlDockProps {
   onSelectLighting: (id: LightingPresetId) => void;
   interiorLeds: boolean;
   onToggleInteriorLeds: () => void;
+  roomLighting: RoomLightingMap;
+  onUpdateRoomDimmer: (roomId: string, patch: Partial<RoomLightState>) => void;
+  onApplyLightingScene: (scene: RoomLightingSceneId, floorScope: FloorId | 'all') => void;
   rayReflections: boolean;
   onToggleRayReflections: () => void;
   finishPalette: FinishPaletteId;
@@ -68,6 +79,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   collapsed,
   onToggleCollapsed,
   viewFloor,
+  activeFloor,
+  currentRoomId,
   onSelectFloor,
   exploded,
   onExplodedChange,
@@ -91,19 +104,48 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onSelectLighting,
   interiorLeds,
   onToggleInteriorLeds,
+  roomLighting,
+  onUpdateRoomDimmer,
+  onApplyLightingScene,
   rayReflections,
   onToggleRayReflections,
   finishPalette,
   onSelectFinish,
 }) => {
   const [tourCategory, setTourCategory] = useState<'building' | 'floor' | 'room'>('building');
+  const [dimmerFloor, setDimmerFloor] = useState<FloorId>(activeFloor);
+  const [selectedRoomId, setSelectedRoomId] = useState<string>(currentRoomId);
+
+  // Sync dimmer room picker cleanly when user switches floors
+  useEffect(() => {
+    setDimmerFloor(activeFloor);
+    const roomsOnFloor = FLOOR_MAP[activeFloor].rooms;
+    if (!roomsOnFloor.some((r) => r.id === selectedRoomId)) {
+      setSelectedRoomId(roomsOnFloor[0].id);
+    }
+  }, [activeFloor]);
+
+  const dimmerRooms = FLOOR_MAP[dimmerFloor].rooms;
+  const activeDimmerRoom =
+    dimmerRooms.find((r) => r.id === selectedRoomId) ?? dimmerRooms[0];
+  const activeRoomLights = roomLighting[activeDimmerRoom.id] ?? {
+    ledStrip: 0.85,
+    recessed: 0.78,
+  };
 
   const filteredTours = TOURS.filter((t) => t.category === tourCategory);
   const activeTour = TOURS.find((t) => t.id === activeTourId) ?? TOURS[0];
+  const tourChapters = getTourChapters(activeTour);
   const currentSec = Math.round(tourProgress * activeTour.durationSec);
 
+  const formatTime = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  };
+
   return (
-    <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(920px,95vw)] flex flex-col items-center pointer-events-none">
+    <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(940px,95vw)] flex flex-col items-center pointer-events-none">
       {/* Collapse / Expand Handle */}
       <button
         type="button"
@@ -125,15 +167,15 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       </button>
 
       {!collapsed && (
-        <div className="pointer-events-auto w-full rounded-xl bg-[#16171A]/94 border border-white/14 shadow-2xl overflow-hidden">
+        <div className="pointer-events-auto w-full rounded-xl bg-[#16171A]/95 border border-white/14 shadow-2xl overflow-hidden">
           {/* Tab Switcher Row */}
-          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-[#121316]/95 overflow-x-auto">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-[#121316]/96 overflow-x-auto">
             <div className="flex items-center gap-1" role="tablist" aria-label="Workspace controls">
               {(
                 [
                   { id: 'floors', label: 'Floors & Doors', icon: Layers },
-                  { id: 'tours', label: 'Vlog Video Tours', icon: Film },
-                  { id: 'lighting', label: 'Sun & Lighting', icon: Sun },
+                  { id: 'tours', label: 'Home Walkthrough', icon: Film },
+                  { id: 'lighting', label: 'Lights & Night Mode', icon: Sun },
                   { id: 'finishes', label: 'Paint & Wood', icon: Palette },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (
@@ -269,7 +311,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   <div className="flex items-center gap-1 bg-white/5 p-1 rounded-lg">
                     {(
                       [
-                        { id: 'building', label: 'Full Building' },
+                        { id: 'building', label: 'Full House' },
                         { id: 'floor', label: 'By Floor' },
                         { id: 'room', label: 'By Room' },
                       ] as const
@@ -297,7 +339,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#D4A65A] hover:bg-[#E0B76F] text-[#141518] text-xs font-semibold whitespace-nowrap transition-colors"
                     >
                       {tourPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      <span>{tourPlaying ? 'Pause' : 'Play Vlog'}</span>
+                      <span>{tourPlaying ? 'Pause' : 'Play Tour'}</span>
                     </button>
 
                     <button
@@ -340,7 +382,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                 {/* Scrubber Timeline */}
                 <div className="flex items-center gap-3">
                   <span className="font-mono-num text-[11px] text-white/65 w-10">
-                    0:{String(currentSec).padStart(2, '0')}
+                    {formatTime(currentSec)}
                   </span>
                   <input
                     type="range"
@@ -352,12 +394,29 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     className="arch-slider flex-1"
                   />
                   <span className="font-mono-num text-[11px] text-white/50 w-10 text-right">
-                    0:{String(activeTour.durationSec).padStart(2, '0')}
+                    {formatTime(activeTour.durationSec)}
                   </span>
                 </div>
 
+                {/* Clickable Room Chapter Markers along Active Tour */}
+                <div className="flex items-center gap-1 overflow-x-auto arch-scroll pb-0.5">
+                  <span className="text-[10px] uppercase tracking-wider text-white/45 pr-1 shrink-0">
+                    Jump:
+                  </span>
+                  {tourChapters.map((ch) => (
+                    <button
+                      key={`${ch.floor}-${ch.keyframeIndex}`}
+                      type="button"
+                      onClick={() => onScrubTour(ch.progress01)}
+                      className="px-2 py-0.5 rounded bg-white/6 hover:bg-[#D4A65A]/25 text-[11px] text-white/75 hover:text-[#F5D9A0] whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+
                 {/* Tour Selection Strip */}
-                <div className="flex items-center gap-1.5 overflow-x-auto arch-scroll pb-0.5">
+                <div className="flex items-center gap-1.5 overflow-x-auto arch-scroll pt-1 border-t border-white/8">
                   {filteredTours.map((t) => (
                     <button
                       key={t.id}
@@ -378,6 +437,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
             {tab === 'lighting' && (
               <div className="flex flex-col gap-3">
+                {/* Row 1: Sky & Time Presets (Morning, Noon, Golden Hour, Blue Hour, Night Mode) */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {Object.values(LIGHTING_PRESETS).map((preset) => (
@@ -385,23 +445,158 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                         key={preset.id}
                         type="button"
                         onClick={() => onSelectLighting(preset.id)}
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors border ${
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors border ${
                           lightingPreset === preset.id
                             ? 'bg-[#D4A65A] text-[#141518] border-[#D4A65A] font-semibold'
                             : 'bg-white/6 text-white/80 border-white/10 hover:bg-white/12'
                         }`}
                       >
-                        {preset.label}
+                        {preset.id === 'night' && <Moon className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{preset.label}</span>
                       </button>
                     ))}
                   </div>
 
-                  <span className="text-xs text-white/55">
+                  <span className="text-[11px] text-white/55">
                     {LIGHTING_PRESETS[lightingPreset].timeLabel}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/8 text-xs">
+                {/* Row 2: Custom Individual Room LED Strip & Recessed Ceiling Light Dimmers */}
+                <div className="rounded-lg bg-white/5 border border-white/10 p-2.5 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Lightbulb className="w-3.5 h-3.5 text-[#D4A65A]" />
+                      <span className="text-xs font-semibold text-[#F4F2EE]">
+                        Room Light Dimmers
+                      </span>
+                      <div className="flex items-center gap-0.5 ml-2 bg-black/30 p-0.5 rounded-md">
+                        {FLOORS.map((fl) => (
+                          <button
+                            key={fl.id}
+                            type="button"
+                            onClick={() => {
+                              setDimmerFloor(fl.id);
+                              setSelectedRoomId(fl.rooms[0].id);
+                            }}
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                              dimmerFloor === fl.id
+                                ? 'bg-[#D4A65A] text-[#141518] font-semibold'
+                                : 'text-white/65 hover:text-white'
+                            }`}
+                          >
+                            {fl.shortName}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Quick Whole-Floor / Whole-House Lighting Scenes */}
+                    <div className="flex items-center gap-1 text-[11px]">
+                      {(
+                        [
+                          { id: 'all-bright', label: 'All 100%' },
+                          { id: 'warm-cozy', label: 'Cozy Night' },
+                          { id: 'cove-only', label: 'LEDs Only' },
+                          { id: 'all-off', label: 'All Off' },
+                        ] as const
+                      ).map((sc) => (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          onClick={() => onApplyLightingScene(sc.id, 'all')}
+                          className="px-2 py-1 rounded bg-white/8 hover:bg-white/16 text-white/80 hover:text-white whitespace-nowrap transition-colors"
+                        >
+                          {sc.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Individual Room Selector Strip */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto arch-scroll pb-0.5">
+                    {dimmerRooms.map((rm) => {
+                      const st = roomLighting[rm.id] ?? { ledStrip: 0.85, recessed: 0.78 };
+                      const avgPct = Math.round(((st.ledStrip + st.recessed) / 2) * 100);
+                      const isSel = rm.id === activeDimmerRoom.id;
+                      return (
+                        <button
+                          key={rm.id}
+                          type="button"
+                          onClick={() => setSelectedRoomId(rm.id)}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs whitespace-nowrap shrink-0 transition-colors border ${
+                            isSel
+                              ? 'bg-[#D4A65A]/22 border-[#D4A65A] text-[#F5D9A0] font-semibold'
+                              : 'bg-black/25 border-white/8 text-white/75 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          <span>{rm.name}</span>
+                          <span className="font-mono-num text-[10px] opacity-75">
+                            {avgPct}%
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Dual Sliders for Selected Room: LED Cove Strips & Recessed Ceiling Lights */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="flex items-center gap-2.5">
+                      <label
+                        htmlFor="room-led-strip-dimmer"
+                        className="text-xs text-white/80 whitespace-nowrap w-32 shrink-0"
+                      >
+                        LED Cove Strips
+                      </label>
+                      <input
+                        id="room-led-strip-dimmer"
+                        type="range"
+                        aria-label={`${activeDimmerRoom.name} LED Cove Strips dimmer`}
+                        min={0}
+                        max={100}
+                        value={Math.round(activeRoomLights.ledStrip * 100)}
+                        onChange={(e) =>
+                          onUpdateRoomDimmer(activeDimmerRoom.id, {
+                            ledStrip: Number(e.target.value) / 100,
+                          })
+                        }
+                        className="arch-slider flex-1"
+                      />
+                      <span className="font-mono-num text-xs text-[#D4A65A] w-9 text-right">
+                        {Math.round(activeRoomLights.ledStrip * 100)}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <label
+                        htmlFor="room-recessed-dimmer"
+                        className="text-xs text-white/80 whitespace-nowrap w-32 shrink-0"
+                      >
+                        Recessed Ceiling
+                      </label>
+                      <input
+                        id="room-recessed-dimmer"
+                        type="range"
+                        aria-label={`${activeDimmerRoom.name} Recessed Ceiling Lights dimmer`}
+                        min={0}
+                        max={100}
+                        value={Math.round(activeRoomLights.recessed * 100)}
+                        onChange={(e) =>
+                          onUpdateRoomDimmer(activeDimmerRoom.id, {
+                            recessed: Number(e.target.value) / 100,
+                          })
+                        }
+                        className="arch-slider flex-1"
+                      />
+                      <span className="font-mono-num text-xs text-[#D4A65A] w-9 text-right">
+                        {Math.round(activeRoomLights.recessed * 100)}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Row 3: Master Interior Switch & Ray-Traced Reflections */}
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <button
                     type="button"
                     onClick={onToggleInteriorLeds}
@@ -412,7 +607,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                     }`}
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Integrated LED Strips: {interiorLeds ? 'On' : 'Off'}</span>
+                    <span>Master House Lights: {interiorLeds ? 'On' : 'Off'}</span>
                   </button>
 
                   <button

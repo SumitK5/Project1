@@ -104,7 +104,7 @@ export const BlueprintNavigator: React.FC<BlueprintNavigatorProps> = ({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/15 text-xs font-medium text-[#F4F2EE] whitespace-nowrap shrink-0 transition-colors"
             >
               <Play className="w-3.5 h-3.5 text-[#D4A65A]" />
-              <span>Play {floorSpec.shortName} Vlog Tour</span>
+              <span>Play {floorSpec.shortName} Home Tour</span>
             </button>
           )}
         </div>
